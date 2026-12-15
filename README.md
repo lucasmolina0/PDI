@@ -170,7 +170,7 @@ tests/        Pruebas locales con pytest (34)
 terraform/    Infraestructura como código (main.tf, variables.tf, outputs.tf, accesos.tf, produccion.tf)
 scripts/      desplegar.sh · configurar_ia.sh · pruebas_e2e.sh · prueba.sh · destruir.sh · estado_remoto.sh · generar_ejemplo.py
 ejemplos/     documento_ejemplo.png (documento ficticio para probar el OCR)
-docs/         diagrama_final.png / .svg / .dot · presupuesto.py (modelo de costos)
+docs/         guia_calidad_seguridad_presupuesto.pdf (guía de calidad, seguridad, consistencia y presupuesto) · diagrama_final.png / .svg / .dot · presupuesto.py (modelo de costos)
 ```
 
 Para correr la app en un computador sin nube: `cd app && pip install -r requirements.txt && uvicorn main:app --reload` (usa SQLite, una carpeta local y clasificación simulada).
