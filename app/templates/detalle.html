@@ -5,7 +5,8 @@
 <p><b>Categoría:</b> {{ t.categoria or '' }} · <b>Documento:</b> {{ t.tipo_documento or '' }} · <span class="suave">{{ t.motor_ia or '' }}</span></p>
 <p><b>Mensaje:</b></p><pre>{{ t.mensaje }}</pre>
 {% if t.texto_ocr %}<p><b>Texto extraído (OCR):</b></p><pre>{{ t.texto_ocr }}</pre>{% endif %}
-{% if t.adjunto %}<p><a href="/bandeja/{{ t.id }}/documento" target="_blank">Ver documento adjunto</a></p>{% endif %}
+{% if t.adjunto %}<p><a href="/bandeja/{{ t.id }}/documento">Descargar documento (frente)</a></p>{% endif %}
+{% include "_alertas.html" %}
 <form method="post" action="/bandeja/{{ t.id }}/estado"><select name="estado"><option>En revisión</option><option>Resuelto</option></select><button>Actualizar estado</button></form>
 <p><a href="/bandeja">← Volver a la bandeja</a></p></div>
 {% endblock %}

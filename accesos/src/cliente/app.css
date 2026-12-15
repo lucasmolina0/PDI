@@ -1,0 +1,53 @@
+:root {
+  --fondo: #f4f6f9; --tarjeta: #fff; --texto: #17202a; --suave: #5b6675; --borde: #d8dee6;
+  --azul: #1f4e79; --verde: #1e7d4f; --rojo: #b3261e; --ambar: #a15c00;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--texto);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--fondo); }
+h1 { font-size: 1.4rem; margin: 0 0 .5rem; } h2 { font-size: 1.15rem; margin: 1.2rem 0 .6rem; }
+.pie { color: var(--suave); font-size: .75rem; text-align: center; margin-top: 1.5rem; }
+.ayuda { color: var(--suave); font-size: .9rem; }
+.aviso { color: var(--rojo); font-weight: 600; min-height: 1.2em; }
+.tarjeta { background: var(--tarjeta); border: 1px solid var(--borde); border-radius: 12px; padding: 1.5rem; margin: 2rem auto; max-width: 1100px; }
+.angosta { max-width: 420px; } .centro { text-align: center; }
+.btn { display: inline-block; background: var(--azul); color: #fff; border: 0; border-radius: 8px; padding: .6rem 1rem; font-size: .95rem; cursor: pointer; text-decoration: none; }
+.btn:disabled { opacity: .5; cursor: default; }
+.btn.secundario { background: #e6ebf1; color: var(--texto); } .btn.peligro { background: var(--rojo); }
+.btn.chico { padding: .3rem .6rem; font-size: .8rem; }
+input, select { padding: .55rem; border: 1px solid var(--borde); border-radius: 8px; font-size: .95rem; }
+input.codigo { width: 100%; font-size: 1.4rem; letter-spacing: .15em; text-align: center; text-transform: uppercase; margin: .8rem 0; }
+.fila { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; margin: .5rem 0; }
+.chip { display: inline-block; padding: .2rem .6rem; border-radius: 999px; background: #e6ebf1; font-size: .8rem; font-weight: 600; }
+.chip.verde { background: #dcf2e6; color: var(--verde); } .chip.rojo { background: #fbe3e1; color: var(--rojo); }
+table { width: 100%; border-collapse: collapse; background: var(--tarjeta); font-size: .85rem; }
+th, td { text-align: left; padding: .5rem; border-bottom: 1px solid var(--borde); vertical-align: top; }
+th { background: #eef2f6; }
+.acciones { display: flex; gap: .3rem; flex-wrap: wrap; }
+.permisos { display: flex; gap: .6rem; flex-wrap: wrap; width: 100%; font-size: .8rem; color: var(--suave); }
+.consola { max-width: 1200px; margin: 0 auto; padding: 1rem; }
+.consola header, .kiosko header { display: flex; gap: 1rem; align-items: center; justify-content: space-between; padding: .5rem 0; }
+nav { display: flex; gap: .3rem; border-bottom: 1px solid var(--borde); }
+.tab { background: none; border: 0; padding: .7rem 1rem; cursor: pointer; font-size: .95rem; border-bottom: 3px solid transparent; }
+.tab.activa { border-color: var(--azul); font-weight: 700; }
+.modal { position: fixed; inset: 0; background: #0008; display: grid; place-items: center; z-index: 10; }
+.modal .tarjeta { max-width: 520px; margin: 0; }
+.consent { display: block; font-size: .85rem; margin: .8rem 0; }
+
+/* Kiosko */
+.kiosko { max-width: 720px; margin: 0 auto; padding: 1rem; }
+.camara { position: relative; border-radius: 16px; overflow: hidden; background: #111; aspect-ratio: 4/3; border: 6px solid #333; transition: border-color .2s; }
+.camara.chica { aspect-ratio: 4/3; border-width: 2px; }
+.camara[data-tono="ok"] { border-color: var(--verde); } .camara[data-tono="error"] { border-color: var(--rojo); } .camara[data-tono="aviso"] { border-color: var(--ambar); }
+.camara video, .camara canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.espejo { transform: scaleX(-1); }
+.anillo { --p: 0; position: absolute; top: 1rem; right: 1rem; width: 64px; height: 64px; border-radius: 50%;
+  background: conic-gradient(#3ecf8e calc(var(--p) * 360deg), #ffffff33 0); mask: radial-gradient(circle, transparent 55%, #000 56%); }
+.mensaje { position: absolute; left: 0; right: 0; bottom: 0; padding: 1rem; background: #000a; color: #fff; font-size: 1.4rem; font-weight: 700; text-align: center; }
+.camara[data-tono="ok"] .mensaje { background: #1e7d4fdd; } .camara[data-tono="error"] .mensaje { background: #b3261edd; }
+
+/* Credencial */
+canvas.qr { margin: 1rem auto; display: block; }
+.pista { height: 6px; background: #e6ebf1; border-radius: 3px; overflow: hidden; margin: 0 auto 1rem; max-width: 260px; }
+.barra { height: 100%; background: var(--azul); transition: width 1s linear; }
+.estado { font-weight: 600; }

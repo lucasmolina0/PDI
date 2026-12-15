@@ -7,3 +7,8 @@ app/adjuntos/
 __pycache__/
 .DS_Store
 .env
+*.sqlite
+*.sqlite-*
+*.db
+node_modules/
+.pytest_cache/

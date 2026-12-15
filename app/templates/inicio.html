@@ -6,6 +6,8 @@
 <label>Correo electrónico</label><input name="correo" type="email" required>
 <label>Asunto</label><input name="asunto" required placeholder="Ej.: Renovación de residencia temporal">
 <label>Mensaje</label><textarea name="mensaje" rows="5" required></textarea>
-<label>Documento (foto de cédula o pasaporte, máx. 8 MB)</label><input name="documento" type="file" accept="image/*,application/pdf">
+<label>Documento: frente (foto de cédula o pasaporte, máx. 8 MB)</label><input name="documento" type="file" accept="image/*,application/pdf">
+<label>Reverso de la cédula (donde están las 3 líneas con &lt;&lt;&lt;)</label><input name="documento_reverso" type="file" accept="image/*,application/pdf">
+<p class="suave">El reverso permite verificar automáticamente la nacionalidad y el RUN con los dígitos de control del documento.</p>
 <button>Enviar trámite</button></form></div>
 {% endblock %}
