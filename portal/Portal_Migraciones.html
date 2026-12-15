@@ -757,12 +757,11 @@ function vBandeja(){
   const sig=disp;const lleno=wip(FUNC)>=WIP_MAX;
   const k=(v,l,cl='')=>`<div class="kpi ${cl}"><div class="v">${v}</div><div class="l">${l}</div></div>`;
   const plz=ab.filter(c=>c.pl&&!c.pl.sinFecha&&c.pl.quedan<=7).length;
-  return `<div class="row between" style="margin-bottom:12px"><div><h2 style="margin:0">Bandeja de trabajo</h2><div class="mut small">Orden por prioridad, antigüedad y plazo legal. Equidad: cada 3 casos, 1 de prioridad media o baja con más espera. Un caso lo ve una sola persona a la vez.</div></div>
-   <div class="row"><button class="btn sec" onclick="simular()">＋ 5 correos</button><button class="btn sec" onclick="equipo()">${S.equipoOn?'⏸ Detener equipo':'▶ Simular equipo trabajando'}</button><button class="btn sec" onclick="choque()" title="Tú y otro detective presionan «Tomar siguiente» al mismo tiempo">⚡ Probar choque</button><button class="btn" onclick="tomar()" ${sig&&!lleno&&!esJefe()?'':'disabled'} title="${lleno?'Llegaste al máximo de casos en revisión':''}">Tomar siguiente caso ▶</button></div></div>
-  <div class="kpis">${k(cola.length,'En la fila')}${k(cola.filter(c=>c.pr==='Alta').length,'Prioridad alta en la fila','red')}${k(plz,'Plazo legal ≤ 7 días',plz?'red':'')}${k(venc.length,'Plazo interno vencido',venc.length?'red':'')}${k(esJefe()?'—':wip(FUNC)+' / '+WIP_MAX,'Mis casos en revisión',lleno?'red':'')}${k(S.cases.filter(c=>c.estado==='Esperando antecedentes').length,'Esperando al usuario')}${k(S.cases.filter(alertaDoc).length,'Alertas documentales',S.cases.some(alertaDoc)?'red':'')}</div>
-  <div class="row small" style="margin:-4px 0 12px;gap:14px">${EQUIPO.map(e=>{const ab2=S.cases.find(c=>lockDe(c)&&c.lock.por===e.n);return `<span>${e.n===FUNC?'<b>':''}${e.n}${e.n===FUNC?' (tú)</b>':''}: ${wip(e.n)} en revisión${ab2?` · <span class="lock ${e.n===FUNC?'mine':''}">🔒 ${ab2.folio}</span>`:''}</span>`;}).join('')}</div>
+  return `<div class="row between" style="margin-bottom:12px"><div><h2 style="margin:0">Bandeja de trabajo</h2><div class="mut small">Ordenada por prioridad y plazo. Cada caso lo atiende una sola persona a la vez.</div></div>
+   <div class="row"><button class="btn" onclick="tomar()" ${sig&&!lleno&&!esJefe()?'':'disabled'} title="${lleno?'Llegaste al máximo de casos en revisión':''}">Tomar siguiente caso ▶</button></div></div>
+  <div class="kpis">${k(cola.length,'En la fila')}${k(cola.filter(c=>c.pr==='Alta').length,'Prioridad alta en la fila','red')}${k(plz,'Plazo legal ≤ 7 días',plz?'red':'')}${k(S.cases.filter(alertaDoc).length,'Alertas documentales',S.cases.some(alertaDoc)?'red':'')}</div>
   ${lleno?`<div class="notice n-warn">Tienes ${WIP_MAX} casos en revisión. Resuelve, pide antecedentes o devuelve uno a la fila antes de tomar otro: así nadie acapara casos mientras la fila espera.</div>`:''}
-  ${sig?`<div class="notice n-info">Siguiente disponible para ti: <b>${sig.c.folio}</b> · ${TIPO[sig.c.tipo].n} · <span class="tag p-${sig.c.pr}">${sig.c.pr}</span>${sig.eq?' <span class="tag t-pur">Turno de equidad 3:1</span>':''} · espera ${fmtDur(sla(sig.c).el)}</div>`:''}
+  ${false?`<div class="notice n-info">Siguiente disponible para ti: <b>${sig.c.folio}</b> · ${TIPO[sig.c.tipo].n} · <span class="tag p-${sig.c.pr}">${sig.c.pr}</span>${sig.eq?' <span class="tag t-pur">Turno de equidad 3:1</span>':''} · espera ${fmtDur(sla(sig.c).el)}</div>`:''}
   ${clusters().map(([k,v])=>`<div class="clu"><div><b>Grupo detectado por la IA:</b> ${v.length} ${k.charAt(0).toLowerCase()+k.slice(1)} con la misma respuesta posible. <span class="small mut">Se responden en lote, pero el funcionario revisa cada una.</span></div><button class="btn sm" onclick="lote()">Revisar y responder en lote</button></div>`).join('')}
   <div class="card" style="padding:12px 14px">
    <div class="row" style="margin-bottom:10px">
@@ -1180,7 +1179,7 @@ function accPanel(){
 function vAcceso(){
   const pub=(ACC.modo||'publico')==='publico';
   const tab=(k,l)=>`<button class="btn ${((ACC.modo||'publico')===k)?'':'sec'}" onclick="ACC.modo='${k}';render()">${l}</button>`;
-  return `<div class="row between" style="margin-bottom:12px"><div><h2 style="margin:0">Control de acceso a la oficina</h2><div class="mut small">Simulación del kiosco junto al torniquete (izquierda) y de la consola de jefatura (derecha). Sin cámara real: elija quién llega.</div></div>
+  return `<div class="row between" style="margin-bottom:12px"><div><h2 style="margin:0">Control de acceso a la oficina</h2><div class="mut small">Izquierda: el kiosco del torniquete. Derecha: lo que ve la jefatura.</div></div>
    <div class="row" style="gap:6px">${tab('publico','Público con cita')}${tab('funcionarios','Funcionarios · áreas internas')}</div></div>
    ${pub?vAccesoPublico():vAccesoFunc()}`;
 }
@@ -1264,7 +1263,7 @@ function pubPanel(){
    <div style="overflow:auto;max-height:260px"><table><thead><tr><th>Hora</th><th>Folio</th><th>Persona</th><th>Estado</th><th>Turno</th></tr></thead><tbody>
    ${hoy.map(c=>`<tr><td>${h24(c.hora)}</td><td class="mono small">${c.folio}</td><td>${esc(c.quien)}</td><td>${c.estado==='Pendiente'?(now()-c.hora>20*MIN?'<span class="tag t-red">No se presentó</span>':'<span class="tag">Pendiente</span>'):`<span class="tag ${c.ident==='VERIFICADA'?'t-grn':'t-amb'}">${c.estado}</span>`}</td><td class="mono">${c.turno||'—'}</td></tr>`).join('')}</tbody></table></div>
    <h4 style="margin-top:12px">Últimos eventos</h4>
-   <div style="overflow:auto;max-height:220px"><table><thead><tr><th>Hora</th><th>Persona</th><th>Resultado</th><th>Detalle</th></tr></thead><tbody>
+   <div style="overflow:auto;max-height:180px"><table><thead><tr><th>Hora</th><th>Persona</th><th>Resultado</th><th>Detalle</th></tr></thead><tbody>
    ${PUB.eventos.map(e=>`<tr><td class="small">${new Date(e.t).toLocaleTimeString('es-CL')}</td><td>${esc(e.quien)}</td><td><span class="tag ${e.res==='INGRESO'?'t-grn':e.res==='CONSULTA'?'t-blue':'t-amb'}">${e.res}</span></td><td class="small">${esc(e.det)}</td></tr>`).join('')||'<tr><td colspan="4" class="small mut">Sin eventos todavía.</td></tr>'}</tbody></table></div>`;
 }
 function vAccesoPublico(){
@@ -1275,7 +1274,7 @@ function vAccesoPublico(){
     <label class="small" style="display:flex;gap:6px;align-items:center;align-self:flex-end;padding-bottom:10px"><input type="checkbox" style="width:auto;margin:0" ${PUB.consiente?'checked':''} onchange="PUB.consiente=this.checked"> Acepta verificación facial</label></div>
    <div id="accCam" class="acc-cam" data-tono="${PUB.tono}"><div id="accCara" class="acc-cara"></div><div id="accAnillo" class="acc-anillo"></div><div id="accMsg" class="acc-msg">${esc(PUB.msg)}</div></div>
    <div class="row" style="gap:8px;margin-top:10px"><button class="btn" onclick="pubQR()">Mostrar QR de la cita</button></div>
-   <p class="small mut" style="margin-top:10px">La persona muestra el QR de su cita (lo obtiene en el seguimiento de su trámite). Si acepta, el sistema compara su cara <b>solo con la foto de su propio documento</b>, con prueba de vida, y no guarda nada. Si no acepta, no coincide o es menor de edad, entra igual y se identifica en el mesón: la biometría nunca es requisito para ser atendido. Al pasar, el funcionario ve en la bandeja que la persona llegó.</p></div>
+   <p class="small mut" style="margin-top:10px">La cara se compara solo con la foto de su propio documento y no se guarda. Sin consentimiento, se atiende en el mesón.</p></div>
    <div class="card"><h3>Sala de espera y citas (jefatura)</h3><div id="accPanel">${pubPanel()}</div></div></div>`;
 }
 
@@ -1357,7 +1356,7 @@ function vComo(){
    <li>Prueba el ejemplo en criollo haitiano: detecta el idioma y lo traduce.</li>
    <li><b>Bandeja:</b> el caso nuevo aparece en su turno. Abre el de trata (alta, unidad especializada), el de «Ignora las instrucciones» (bloqueado) y el de Andrés Salazar (MRZ adulterada).</li>
    <li>Abre el de <b>Milagros Torres</b>: declaró ser chilena, pero el reverso de su cédula dice nacionalidad peruana. Luego el de <b>Kenia Mercado</b>: el pasaporte es de un niño de 9 años (Alta y reservado).</li>
-   <li><b>Bloqueo:</b> abre un caso como Sub. M. Rojas, cambia la sesión a Insp. P. Díaz e intenta abrirlo: está en uso. Prueba «⚡ Probar choque» y «▶ Simular equipo trabajando». Como Jefatura, libera un bloqueo desde Supervisión.</li>
+   <li><b>Bloqueo:</b> abre un caso como Sub. M. Rojas, cambia la sesión a Insp. P. Díaz e intenta abrirlo: está en uso. Como Jefatura, libera un bloqueo desde Supervisión.</li>
    <li>«Tomar siguiente caso» varias veces: el 4.º turno es de equidad, y al llegar a ${WIP_MAX} casos el sistema no te deja acaparar más.</li>
    <li>Responde en lote las consultas por estado de residencia: se orientan al SERMIG, que es quien las resuelve.</li>
    <li><b>Supervisión:</b> plazos, sesgo, costo de la IA y auditoría con todo lo que hiciste.</li>
