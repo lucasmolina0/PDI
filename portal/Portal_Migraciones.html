@@ -1178,9 +1178,110 @@ function accPanel(){
    ${ACC.eventos.map(e=>`<tr><td class="small">${new Date(e.t).toLocaleTimeString('es-CL')}</td><td>${esc(e.per)}</td><td class="small">${esc(e.puerta)}</td><td class="small">${e.metodo}</td><td><span class="tag ${e.res==='CONCEDIDO'?'t-grn':'t-red'}">${e.res==='CONCEDIDO'?esc(e.sentido):'DENEGADO'}</span></td><td class="small mono">${e.codigo}</td></tr>`).join('')||'<tr><td colspan="6" class="small mut">Sin eventos todavía.</td></tr>'}</tbody></table></div>`;
 }
 function vAcceso(){
+  const pub=(ACC.modo||'publico')==='publico';
+  const tab=(k,l)=>`<button class="btn ${((ACC.modo||'publico')===k)?'':'sec'}" onclick="ACC.modo='${k}';render()">${l}</button>`;
+  return `<div class="row between" style="margin-bottom:12px"><div><h2 style="margin:0">Control de acceso a la oficina</h2><div class="mut small">Simulación del kiosco junto al torniquete (izquierda) y de la consola de jefatura (derecha). Sin cámara real: elija quién llega.</div></div>
+   <div class="row" style="gap:6px">${tab('publico','Público con cita')}${tab('funcionarios','Funcionarios · áreas internas')}</div></div>
+   ${pub?vAccesoPublico():vAccesoFunc()}`;
+}
+/* ---------- Modo PÚBLICO: ciudadanos que llegan a la oficina con la cita de su trámite ----------
+   Verificación 1:1 (la cara contra la foto de SU documento), solo con consentimiento, con prueba de vida
+   y sin guardar nada. Quien no acepta, no coincide o es menor de edad pasa al mesón: nunca se le niega atención. */
+const MIN=60000;
+const VISITAS=[
+ {id:'mfr',  quien:'María Fernanda Rojas', cita:5,   consiente:true,  coincide:true},
+ {id:'hugo', quien:'Hugo Ramírez',         cita:15,  consiente:false, coincide:true},
+ {id:'mil',  quien:'Milagros Torres Huamán',cita:-10,consiente:true,  coincide:true},
+ {id:'ken',  quien:'Kenia Mercado',        cita:0,   consiente:true,  coincide:true, menor:true},
+ {id:'jhon', quien:'Jhon Alexander Ruiz',  cita:24*60+20, consiente:true, coincide:true},
+ {id:'and',  quien:'Andrés Salazar',       cita:25,  consiente:true,  coincide:true},
+ {id:'ahm',  quien:'Pedro González',       cita:-5,  consiente:true,  coincide:true},
+ {id:'luc',  quien:'Lucía Fernández',      cita:-120, consiente:true, coincide:true},
+ {id:'ajeno',quien:'Persona con el QR de Andrés Salazar', usa:'and', consiente:true, coincide:false},
+ {id:'foto', quien:'Foto de Pedro González frente a la cámara', usa:'ahm', consiente:true, coincide:true, foto:true},
+ {id:'sin',  quien:'Persona sin cita (consulta general)', sinCita:true}
+];
+const PUB={quien:'mfr',consiente:true,fase:'ESPERANDO',msg:'Muestre el código QR de su cita',tono:'neutro',prog:0,citas:null,eventos:[],turnoA:0,turnoG:0,timer:null};
+const nombreCorto=n=>{const p=n.split(/\s+/);return p[0]+(p[1]?' '+p[1][0]+'.':'');};
+const h24=t=>new Date(t).toLocaleTimeString('es-CL',{hour:'2-digit',minute:'2-digit',hour12:false});
+function pubCitas(){
+  if(PUB.citas)return PUB.citas;
+  PUB.citas={};
+  VISITAS.filter(v=>v.cita!==undefined).forEach(v=>{const c=S.cases.find(x=>x.nombre===v.quien);
+    PUB.citas[v.id]={id:v.id,quien:v.quien,folio:c?c.folio:'MIG-2026-'+v.id,caso:c||null,hora:now()+v.cita*MIN,estado:'Pendiente',turno:null,ident:null};});
+  return PUB.citas;
+}
+function pubEv(quien,folio,res,det){PUB.eventos.unshift({t:now(),quien,folio,res,det});PUB.eventos=PUB.eventos.slice(0,40);}
+function pubPintar(){const c=$('#accCam');if(!c)return;c.dataset.tono=PUB.tono;$('#accMsg').textContent=PUB.msg;$('#accAnillo').style.setProperty('--p',PUB.prog);
+  const v=VISITAS.find(x=>x.id===PUB.quien);$('#accCara').textContent=PUB.fase==='VERIFICANDO'?(v.foto?'🖼️':'🙂'):'';}
+function pubRefrescar(){const a=$('#accPanel');if(a)a.innerHTML=pubPanel();}
+function pubFin(ok,msg,tono){PUB.fase='RESULTADO';PUB.tono=tono||(ok?'ok':'error');PUB.prog=ok?1:0;PUB.msg=msg;pubPintar();pubRefrescar();
+  clearTimeout(PUB.t2);PUB.t2=setTimeout(()=>{if(PUB.fase==='RESULTADO'){PUB.fase='ESPERANDO';PUB.tono='neutro';PUB.prog=0;PUB.msg='Muestre el código QR de su cita';pubPintar();}},4500);}
+function pubMarcar(ci,ident){
+  ci.estado=ident==='VERIFICADA'?'Llegó · identidad verificada':'Llegó · verificar en mesón';ci.ident=ident;ci.turno='A-'+String(++PUB.turnoA).padStart(3,'0');
+  if(ci.caso){ci.caso.hist.push({t:now(),a:'Control de acceso',e:ident==='VERIFICADA'?`Llegó a la oficina (turno ${ci.turno}). Identidad verificada 1:1 contra la foto de su documento, con prueba de vida; no se guardó ningún dato biométrico.`:`Llegó a la oficina (turno ${ci.turno}). Identidad por verificar en el mesón con el documento físico.`});
+    audit('Control de acceso','Llegada a cita',ci.folio,ident==='VERIFICADA'?'Identidad verificada 1:1':'Verificación manual pendiente');}
+}
+function pubQR(){
+  if(PUB.fase!=='ESPERANDO'&&PUB.fase!=='RESULTADO')return;
+  const v=VISITAS.find(x=>x.id===PUB.quien),citas=pubCitas();
+  if(v.sinCita){const t='G-'+String(++PUB.turnoG).padStart(3,'0');pubEv(v.quien,'—','CONSULTA','Sin cita: turno de consulta general '+t);
+    return pubFin(true,`Sin cita: su número de consulta general es ${t}. Espere el llamado en la pantalla`,'aviso');}
+  const ci=citas[v.usa||v.id];
+  if(ci.estado!=='Pendiente'){pubEv(v.quien,ci.folio,'DERIVADO','QR de cita ya usado');return pubFin(false,'Esta cita ya registró su ingreso. Diríjase al mesón de atención');}
+  const dif=now()-ci.hora;
+  if(dif<-30*MIN){const dia=new Date(ci.hora).toDateString()===new Date().toDateString()?'hoy':'el '+new Date(ci.hora).toLocaleDateString('es-CL',{weekday:'long',day:'numeric',month:'long'});
+    pubEv(v.quien,ci.folio,'DERIVADO','Llegó antes de su ventana de cita');return pubFin(false,`Su cita es ${dia} a las ${h24(ci.hora)} h. Puede consultar en el mesón de informaciones`);}
+  if(dif>20*MIN){pubEv(v.quien,ci.folio,'DERIVADO','Cita vencida');return pubFin(false,`Su cita era a las ${h24(ci.hora)} h y ya venció. Reagende en el portal o consulte en el mesón`);}
+  // Cita válida
+  if(!PUB.consiente||v.menor&&false){pubMarcar(ci,'MESON');pubEv(v.quien,ci.folio,'INGRESO','Sin verificación facial (no la aceptó): identidad en el mesón');
+    return pubFin(true,`Bienvenido/a. Su número es ${ci.turno}. En el mesón le pedirán su documento`,'ok');}
+  PUB.fase='VERIFICANDO';PUB.tono='neutro';PUB.prog=0;PUB.msg='Cita válida. Mire a la cámara y parpadee';pubPintar();
+  const t0=now();clearInterval(PUB.timer);
+  PUB.timer=setInterval(()=>{const el=now()-t0;PUB.prog=Math.min(el/1800,v.foto?0.9:1);
+    if(el<1800){PUB.msg=el<900?'Cita válida. Mire a la cámara y parpadee':'Verificando con la foto de su documento…';pubPintar();return;}
+    if(v.foto&&el<4000){pubPintar();return;}
+    clearInterval(PUB.timer);
+    if(v.foto){pubEv(v.quien,ci.folio,'DERIVADO','Sin prueba de vida (foto o pantalla)');return pubFin(false,'No se pudo verificar. Diríjase al mesón de atención con su documento');}
+    if(!v.coincide){pubEv(v.quien,ci.folio,'DERIVADO','El rostro no coincide con el documento del folio');return pubFin(false,'No se pudo verificar. Diríjase al mesón de atención con su documento');}
+    pubMarcar(ci,'VERIFICADA');pubEv(v.quien,ci.folio,'INGRESO','Identidad verificada 1:1'+(v.menor?' · menor acompañante sin biometría':''));
+    pubFin(true,`Bienvenido/a, ${nombreCorto(v.quien)} Su número es ${ci.turno}${v.menor?'. El menor que la acompaña se identifica en el mesón':''}`);
+  },120);
+}
+function pubPanel(){
+  const citas=Object.values(pubCitas()).sort((a,b)=>a.hora-b.hora);
+  const hoy=citas.filter(c=>new Date(c.hora).toDateString()===new Date().toDateString());
+  const sala=hoy.filter(c=>c.turno).length+PUB.turnoG;
+  const ver=hoy.filter(c=>c.ident==='VERIFICADA').length,mes=hoy.filter(c=>c.ident==='MESON').length;
+  const der=PUB.eventos.filter(e=>e.res==='DERIVADO').length;
+  const k=(v,l,cl='')=>`<div class="kpi ${cl}"><div class="v">${v}</div><div class="l">${l}</div></div>`;
+  const al=[];const sinVida=PUB.eventos.filter(e=>e.det.startsWith('Sin prueba de vida')).length;if(sinVida)al.push(`${sinVida} intento(s) con una foto o pantalla: avisar a la guardia.`);
+  const noCoin=PUB.eventos.filter(e=>e.det.startsWith('El rostro no coincide')).length;if(noCoin)al.push(`${noCoin} persona(s) mostraron un QR cuyo documento no coincide con su rostro: verificar identidad en el mesón antes de atender.`);
+  const atras=hoy.filter(c=>c.estado==='Pendiente'&&now()-c.hora>20*MIN);
+  return `<div class="kpis">${k(sala,'En sala de espera')}${k(ver,'Identidad verificada al llegar','green')}${k(mes,'Por verificar en mesón')}${k(der,'Derivados a mesón',der?'red':'')}</div>
+   ${al.map(a=>`<div class="alertbox">${a}</div>`).join('')}
+   <h4>Citas de hoy</h4>
+   <div style="overflow:auto;max-height:260px"><table><thead><tr><th>Hora</th><th>Folio</th><th>Persona</th><th>Estado</th><th>Turno</th></tr></thead><tbody>
+   ${hoy.map(c=>`<tr><td>${h24(c.hora)}</td><td class="mono small">${c.folio}</td><td>${esc(c.quien)}</td><td>${c.estado==='Pendiente'?(now()-c.hora>20*MIN?'<span class="tag t-red">No se presentó</span>':'<span class="tag">Pendiente</span>'):`<span class="tag ${c.ident==='VERIFICADA'?'t-grn':'t-amb'}">${c.estado}</span>`}</td><td class="mono">${c.turno||'—'}</td></tr>`).join('')}</tbody></table></div>
+   <h4 style="margin-top:12px">Últimos eventos</h4>
+   <div style="overflow:auto;max-height:220px"><table><thead><tr><th>Hora</th><th>Persona</th><th>Resultado</th><th>Detalle</th></tr></thead><tbody>
+   ${PUB.eventos.map(e=>`<tr><td class="small">${new Date(e.t).toLocaleTimeString('es-CL')}</td><td>${esc(e.quien)}</td><td><span class="tag ${e.res==='INGRESO'?'t-grn':e.res==='CONSULTA'?'t-blue':'t-amb'}">${e.res}</span></td><td class="small">${esc(e.det)}</td></tr>`).join('')||'<tr><td colspan="4" class="small mut">Sin eventos todavía.</td></tr>'}</tbody></table></div>`;
+}
+function vAccesoPublico(){
+  pubCitas();
+  return `<div class="grid2"><div class="card"><h3>Torniquete de ingreso al área de atención</h3>
+   <div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:10px">
+    <label class="small">Quién llega <select onchange="PUB.quien=this.value;const v=VISITAS.find(x=>x.id===this.value);PUB.consiente=v.consiente!==false;render()">${VISITAS.map(v=>`<option value="${v.id}" ${PUB.quien===v.id?'selected':''}>${esc(v.quien)}</option>`).join('')}</select></label>
+    <label class="small" style="display:flex;gap:6px;align-items:center;align-self:flex-end;padding-bottom:10px"><input type="checkbox" style="width:auto;margin:0" ${PUB.consiente?'checked':''} onchange="PUB.consiente=this.checked"> Acepta verificación facial</label></div>
+   <div id="accCam" class="acc-cam" data-tono="${PUB.tono}"><div id="accCara" class="acc-cara"></div><div id="accAnillo" class="acc-anillo"></div><div id="accMsg" class="acc-msg">${esc(PUB.msg)}</div></div>
+   <div class="row" style="gap:8px;margin-top:10px"><button class="btn" onclick="pubQR()">Mostrar QR de la cita</button></div>
+   <p class="small mut" style="margin-top:10px">La persona muestra el QR de su cita (lo obtiene en el seguimiento de su trámite). Si acepta, el sistema compara su cara <b>solo con la foto de su propio documento</b>, con prueba de vida, y no guarda nada. Si no acepta, no coincide o es menor de edad, entra igual y se identifica en el mesón: la biometría nunca es requisito para ser atendido. Al pasar, el funcionario ve en la bandeja que la persona llegó.</p></div>
+   <div class="card"><h3>Sala de espera y citas (jefatura)</h3><div id="accPanel">${pubPanel()}</div></div></div>`;
+}
+
+function vAccesoFunc(){
   const puerta=PUERTAS.find(x=>x.id===ACC.puerta);
-  return `<div class="row between" style="margin-bottom:12px"><div><h2 style="margin:0">Control de acceso físico</h2><div class="mut small">Simulación del servicio <span class="mono">pdi-accesos</span>: el torniquete abre solo tras ~2 s de verificación facial. Sin cámara real: elija quién se acerca.</div></div></div>
-  <div class="grid2"><div class="card"><h3>Torniquete</h3>
+  return `<div class="grid2"><div class="card"><h3>Torniquete</h3>
    <div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:10px">
     <label class="small">Puerta <select onchange="ACC.puerta=this.value;ACC.qr=false;render()">${PUERTAS.map(p=>`<option value="${p.id}" ${ACC.puerta===p.id?'selected':''}>${p.n} (${p.nivel==='SENSIBLE'?'QR + rostro':'solo rostro'})</option>`).join('')}</select></label>
     <label class="small">Quién se acerca <select onchange="if(ACC.quien!==this.value){ACC.quien=this.value;ACC.qr=false}">${PERSONAS_ACC.map(p=>`<option value="${p.id}" ${ACC.quien===p.id?'selected':''}>${esc(p.n)}</option>`).join('')}</select></label></div>
