@@ -112,7 +112,13 @@ tr.locked td{opacity:.62}tr.locked td:first-child,tr.locked td:last-child{opacit
 .mrz{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;background:#f6f8fb;border:1px solid var(--line);border-radius:7px;padding:8px 10px;white-space:pre;overflow:auto;letter-spacing:.06em}
 .conf{background:#1f2937;color:#fff}
 .alertbox{border-left:4px solid var(--alta);background:#fff;border-radius:6px;padding:8px 12px;margin:6px 0;font-size:13px}
-.alertbox.amb{border-left-color:var(--media)}.alertbox.ok{border-left-color:var(--baja)}.alertbox.inf{border-left-color:var(--blue)}
+.alertbox.amb{border-left-color:var(--media)}
+.acc-cam{position:relative;aspect-ratio:4/3;border-radius:14px;background:radial-gradient(circle at 50% 40%,#2a3a55,#0d1626);border:6px solid #333;overflow:hidden;transition:border-color .2s}
+.acc-cam[data-tono="ok"]{border-color:var(--baja)}.acc-cam[data-tono="error"]{border-color:var(--alta)}.acc-cam[data-tono="aviso"]{border-color:var(--media)}
+.acc-cara{position:absolute;inset:0;display:grid;place-items:center;font-size:110px}
+.acc-anillo{--p:0;position:absolute;top:14px;right:14px;width:60px;height:60px;border-radius:50%;background:conic-gradient(#3ecf8e calc(var(--p)*360deg),#ffffff33 0);-webkit-mask:radial-gradient(circle,transparent 55%,#000 56%);mask:radial-gradient(circle,transparent 55%,#000 56%)}
+.acc-msg{position:absolute;left:0;right:0;bottom:0;padding:12px;background:#000a;color:#fff;font-size:18px;font-weight:700;text-align:center}
+.acc-cam[data-tono="ok"] .acc-msg{background:#2e7d32e0}.acc-cam[data-tono="error"] .acc-msg{background:#c62828e0}.alertbox.ok{border-left-color:var(--baja)}.alertbox.inf{border-left-color:var(--blue)}
 </style>
 </head>
 <body>
@@ -563,16 +569,16 @@ function seed(){
 /* =========================================================
    NAVEGACIÓN
    ========================================================= */
-const ROLES=[['ciudadano','Portal ciudadano'],['bandeja','Funcionario · Bandeja de trabajo'],['super','Funcionario · Supervisión'],['como','Cómo funciona']];
+const ROLES=[['ciudadano','Portal ciudadano'],['bandeja','Funcionario · Bandeja de trabajo'],['super','Funcionario · Supervisión'],['acceso','Funcionario · Control de acceso'],['como','Cómo funciona']];
 function renderNav(){
-  const sel=S.rol==='bandeja'||S.rol==='super'?`<span class="who">Sesión: <select class="sess" onchange="cambiarSesion(this.value)">${EQUIPO.map(e=>`<option ${FUNC===e.n?'selected':''}>${e.n}</option>`).join('')}<option ${FUNC===JEFE?'selected':''}>${JEFE}</option></select></span>`:`<span class="who">${S.rol==='ciudadano'?'Vista pública':'Documento de diseño'}</span>`;
+  const sel=S.rol==='bandeja'||S.rol==='super'||S.rol==='acceso'?`<span class="who">Sesión: <select class="sess" onchange="cambiarSesion(this.value)">${EQUIPO.map(e=>`<option ${FUNC===e.n?'selected':''}>${e.n}</option>`).join('')}<option ${FUNC===JEFE?'selected':''}>${JEFE}</option></select></span>`:`<span class="who">${S.rol==='ciudadano'?'Vista pública':'Documento de diseño'}</span>`;
   $('#nav').innerHTML=ROLES.map(([k,l])=>`<button class="${S.rol===k?'on':''}" onclick="go('${k}')">${l}</button>`).join('')+sel;
 }
 /* Cambiar de sesión simula a otro funcionario en otro computador: el bloqueo del anterior sigue vivo hasta que vence. */
 function cambiarSesion(n){FUNC=n;S.sel=null;render();toast(`Ahora eres ${n}. Los casos que otros tienen abiertos aparecen bloqueados.`);}
 const esJefe=()=>FUNC===JEFE;
 function go(r){S.rol=r;S.sel=null;render();window.scrollTo(0,0);}
-function render(){renderNav();const v={ciudadano:vCiudadano,bandeja:vBandeja,super:vSuper,como:vComo}[S.rol];$('#app').innerHTML=v();renderLayer();if(S.rol==='ciudadano')faqCheck();}
+function render(){renderNav();const v={ciudadano:vCiudadano,bandeja:vBandeja,super:vSuper,acceso:vAcceso,como:vComo}[S.rol];$('#app').innerHTML=v();renderLayer();if(S.rol==='ciudadano')faqCheck();}
 function tick(){$('#clock').innerHTML=new Date().toLocaleString('es-CL',{weekday:'short',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'})+'<br>Hora de Chile continental';}
 
 /* =========================================================
@@ -1094,6 +1100,196 @@ function vEquipo(){
    <p class="small mut" style="margin-top:8px">Un caso abierto queda bloqueado para los demás. El bloqueo dura ${LEASE_MIN} min sin actividad y se renueva solo mientras la persona lo tiene abierto. ${locks.length} bloqueo(s) activo(s). ${esJefe()?'':'Cambia la sesión a «Jefatura» para liberar bloqueos.'}</p></div>
    <div class="card"><h3>Cuellos de botella</h3>${al.length?al.map(a=>`<div class="alertbox amb">${a}</div>`).join(''):'<div class="notice n-ok">Sin cuellos de botella detectados.</div>'}
    <p class="small mut" style="margin-top:8px">Se revisa: fila por unidad, inflación de prioridad Alta, casos detenidos con el perito o esperando antecedentes, casos asignados sin actividad y funcionarios al máximo de carga.</p></div></div>`;
+}
+
+/* =========================================================
+   VISTA · CONTROL DE ACCESO FÍSICO (simulación del servicio pdi-accesos)
+   Mismas reglas que accesos/src/acceso.ts: reto de vida, ~1,8 s de verificación,
+   anti-passback, 60 s sin reprocesar a la misma persona, pausa tras 5 fallos,
+   y QR + rostro en puertas sensibles. Sin cámara: se simula quién se acerca.
+   ========================================================= */
+const PUERTAS=[
+ {id:'principal',n:'Acceso principal · edificio',nivel:'COMUN',sentido:'AMBOS'},
+ {id:'expedientes',n:'Sala de expedientes',nivel:'SENSIBLE',sentido:'AMBOS'}
+];
+const PERSONAS_ACC=[
+ ...EQUIPO.map(e=>({id:e.id,n:e.n,rostro:true,activa:true,permisos:e.id==='lagos'?['principal']:['principal','expedientes']})),
+ {id:'jefe',n:JEFE,rostro:true,activa:true,permisos:['principal','expedientes']},
+ {id:'suspendido',n:'Cabo R. Soto (suspendido)',rostro:true,activa:false,permisos:['principal']},
+ {id:'sinrostro',n:'Asist. V. Mora (eligió solo QR)',rostro:false,activa:true,permisos:['principal']},
+ {id:'extrano',n:'Persona no registrada',rostro:false,activa:false,permisos:[],extrano:true},
+ {id:'foto',n:'Foto impresa de Sub. M. Rojas',rostro:true,activa:true,permisos:['principal','expedientes'],foto:true,de:'rojas'}
+];
+const ACC={puerta:'principal',quien:'rojas',qr:false,fase:'ESPERANDO',msg:'Acérquese a la cámara',tono:'neutro',prog:0,presencia:{},ultimo:{},fallos:[],eventos:[],timer:null};
+const PRIM=n=>{const p=n.split(/\s+/);return p.length>2?`${p[1]} ${p[2]}`:n;};
+function accEvento(per,puerta,res,codigo,sentido,metodo){ACC.eventos.unshift({t:now(),per:per?per.n:'Desconocido',puerta:puerta.n,res,codigo,sentido:sentido||'',metodo});ACC.eventos=ACC.eventos.slice(0,40);
+  if(res==='DENEGADO'&&['NO_COINCIDE','RETO_NO_CUMPLIDO','QR_INVALIDO'].includes(codigo))ACC.fallos.push(now());}
+function accEnfriando(){ACC.fallos=ACC.fallos.filter(t=>now()-t<60000);return ACC.fallos.length>=5&&now()-ACC.fallos.at(-1)<30000;}
+function accPintar(){const c=$('#accCam');if(!c)return;c.dataset.tono=ACC.tono;$('#accMsg').textContent=ACC.msg;$('#accAnillo').style.setProperty('--p',ACC.prog);
+  const p=PERSONAS_ACC.find(x=>x.id===ACC.quien);$('#accCara').textContent=ACC.fase==='ESPERANDO'?'':(p.foto?'🖼️':p.extrano?'🧑':'🙂');}
+function accDecidir(){
+  const puerta=PUERTAS.find(x=>x.id===ACC.puerta),p=PERSONAS_ACC.find(x=>x.id===ACC.quien);
+  const fin=(ok,msg,codigo,sentido)=>{ACC.fase='RESULTADO';ACC.tono=ok?'ok':'error';ACC.prog=ok?1:0;ACC.msg=msg;accEvento(p.extrano?null:p,puerta,ok?'CONCEDIDO':'DENEGADO',codigo,sentido,puerta.nivel==='SENSIBLE'?'QR+ROSTRO':(p.rostro?'ROSTRO':'QR'));
+    accPintar();setTimeout(()=>{if(ACC.fase==='RESULTADO'){ACC.fase='ESPERANDO';ACC.tono='neutro';ACC.prog=0;ACC.msg='Acérquese a la cámara';accPintar();}},3000);if(S.rol==='acceso')setTimeout(()=>{const a=$('#accPanel');if(a)a.innerHTML=accPanel();},50);};
+  if(p.foto)return fin(false,'No se detectó la prueba de vida solicitada','RETO_NO_CUMPLIDO');
+  if(p.extrano||!p.rostro)return fin(false,'Rostro no reconocido. Use su QR personal','NO_COINCIDE');
+  if(!p.activa)return fin(false,'Credencial suspendida. Diríjase a la guardia','SUSPENDIDA');
+  if(!p.permisos.includes(puerta.id))return fin(false,'No tiene permiso para esta puerta','SIN_PERMISO');
+  const k=p.id+'|'+puerta.id;if(ACC.ultimo[k]&&now()-ACC.ultimo[k]<60000)return fin(false,'Su paso ya quedó registrado. Avance, por favor','YA_REGISTRADO');
+  const dentro=ACC.presencia[p.id]==='DENTRO',sentido=dentro?'SALIDA':'ENTRADA';ACC.presencia[p.id]=dentro?'FUERA':'DENTRO';ACC.ultimo[k]=now();
+  fin(true,`${sentido==='SALIDA'?'Hasta luego':'Bienvenido/a'}, ${PRIM(p.n)} · ${sentido}`,'CONCEDIDO',sentido);
+}
+function accAcercar(){
+  if(ACC.fase!=='ESPERANDO')return;const puerta=PUERTAS.find(x=>x.id===ACC.puerta),p=PERSONAS_ACC.find(x=>x.id===ACC.quien);
+  if(accEnfriando()){ACC.tono='error';ACC.msg='Demasiados intentos fallidos. Espere 30 segundos';accPintar();return;}
+  if(puerta.nivel==='SENSIBLE'&&!ACC.qr){ACC.tono='aviso';ACC.msg='Muestre primero su QR personal y luego mire a la cámara';accPintar();return;}
+  ACC.qr=false;
+  const reto=puerta.nivel==='SENSIBLE'?['Gire levemente la cabeza a su izquierda','Gire levemente la cabeza a su derecha','Mire a la cámara y parpadee'][Math.floor(Math.random()*3)]:'Mire a la cámara y parpadee';
+  ACC.fase='VERIFICANDO';ACC.tono='neutro';ACC.prog=0;ACC.msg=reto;accPintar();
+  const t0=now();clearInterval(ACC.timer);
+  ACC.timer=setInterval(()=>{const el=now()-t0;
+    if(p.foto&&el>=4000){clearInterval(ACC.timer);return accDecidir();}
+    ACC.prog=Math.min(el/1800,p.foto?0.9:1);ACC.msg=el<900?reto:(p.foto?reto:'Verificando… no se mueva');
+    if(!p.foto&&el>=1800){clearInterval(ACC.timer);ACC.msg='Comprobando identidad…';accPintar();return setTimeout(accDecidir,400);}
+    accPintar();},120);
+}
+function accQR(){const p=PERSONAS_ACC.find(x=>x.id===ACC.quien),puerta=PUERTAS.find(x=>x.id===ACC.puerta);
+  if(ACC.fase!=='ESPERANDO')return;
+  if(p.extrano||p.foto){ACC.tono='error';ACC.msg='Código QR inválido o vencido';accEvento(null,puerta,'DENEGADO','QR_INVALIDO','','QR');accPintar();const a=$('#accPanel');if(a)a.innerHTML=accPanel();return;}
+  if(puerta.nivel==='SENSIBLE'){ACC.qr=true;ACC.tono='neutro';ACC.msg='QR leído. Ahora mire a la cámara';accPintar();return;}
+  ACC.fase='VERIFICANDO';ACC.msg='Comprobando QR…';accPintar();
+  setTimeout(()=>{const k=p.id+'|'+puerta.id;
+    if(!p.activa){ACC.fase='ESPERANDO';ACC.tono='error';ACC.msg='Credencial suspendida. Diríjase a la guardia';accEvento(p,puerta,'DENEGADO','SUSPENDIDA','','QR');}
+    else if(ACC.ultimo[k]&&now()-ACC.ultimo[k]<60000){ACC.fase='ESPERANDO';ACC.tono='error';ACC.msg='Su paso ya quedó registrado. Avance, por favor';accEvento(p,puerta,'DENEGADO','YA_REGISTRADO','','QR');}
+    else{const dentro=ACC.presencia[p.id]==='DENTRO',s=dentro?'SALIDA':'ENTRADA';ACC.presencia[p.id]=dentro?'FUERA':'DENTRO';ACC.ultimo[k]=now();ACC.fase='ESPERANDO';ACC.tono='ok';ACC.prog=1;ACC.msg=`${s==='SALIDA'?'Hasta luego':'Bienvenido/a'}, ${PRIM(p.n)} · ${s} (QR)`;accEvento(p,puerta,'CONCEDIDO','CONCEDIDO',s,'QR');}
+    accPintar();const a=$('#accPanel');if(a)a.innerHTML=accPanel();},500);}
+function accPanel(){
+  const dentro=PERSONAS_ACC.filter(p=>ACC.presencia[p.id]==='DENTRO');
+  const den=ACC.eventos.filter(e=>e.res==='DENEGADO'),ok=ACC.eventos.filter(e=>e.res==='CONCEDIDO');
+  const al=[];if(accEnfriando())al.push('El torniquete está en pausa de 30 s por 5 intentos fallidos en un minuto (posible ataque con fotos).');
+  if(den.filter(e=>e.codigo==='RETO_NO_CUMPLIDO').length)al.push(`${den.filter(e=>e.codigo==='RETO_NO_CUMPLIDO').length} intento(s) sin prueba de vida: alguien mostró una foto o un video.`);
+  if(den.filter(e=>e.codigo==='SUSPENDIDA').length)al.push('Una credencial suspendida intentó entrar: avisar a la guardia.');
+  const k=(v,l,cl='')=>`<div class="kpi ${cl}"><div class="v">${v}</div><div class="l">${l}</div></div>`;
+  return `<div class="kpis">${k(dentro.length,'Personas dentro')}${k(ok.length,'Pasos concedidos','green')}${k(den.length,'Intentos denegados',den.length?'red':'')}${k(ACC.eventos.filter(e=>e.metodo==='QR').length,'Accesos con QR de respaldo')}</div>
+   ${al.map(a=>`<div class="alertbox">${a}</div>`).join('')}
+   <h4>Aforo en vivo</h4>${dentro.length?`<div>${dentro.map(p=>`<span class="tag t-grn">${esc(p.n)}</span>`).join(' ')}</div>`:'<p class="small mut">Nadie dentro.</p>'}
+   <h4 style="margin-top:12px">Últimos eventos</h4>
+   <div style="overflow:auto;max-height:300px"><table><thead><tr><th>Hora</th><th>Persona</th><th>Puerta</th><th>Método</th><th>Resultado</th><th>Motivo</th></tr></thead><tbody>
+   ${ACC.eventos.map(e=>`<tr><td class="small">${new Date(e.t).toLocaleTimeString('es-CL')}</td><td>${esc(e.per)}</td><td class="small">${esc(e.puerta)}</td><td class="small">${e.metodo}</td><td><span class="tag ${e.res==='CONCEDIDO'?'t-grn':'t-red'}">${e.res==='CONCEDIDO'?esc(e.sentido):'DENEGADO'}</span></td><td class="small mono">${e.codigo}</td></tr>`).join('')||'<tr><td colspan="6" class="small mut">Sin eventos todavía.</td></tr>'}</tbody></table></div>`;
+}
+function vAcceso(){
+  const pub=(ACC.modo||'publico')==='publico';
+  const tab=(k,l)=>`<button class="btn ${((ACC.modo||'publico')===k)?'':'sec'}" onclick="ACC.modo='${k}';render()">${l}</button>`;
+  return `<div class="row between" style="margin-bottom:12px"><div><h2 style="margin:0">Control de acceso a la oficina</h2><div class="mut small">Simulación del kiosco junto al torniquete (izquierda) y de la consola de jefatura (derecha). Sin cámara real: elija quién llega.</div></div>
+   <div class="row" style="gap:6px">${tab('publico','Público con cita')}${tab('funcionarios','Funcionarios · áreas internas')}</div></div>
+   ${pub?vAccesoPublico():vAccesoFunc()}`;
+}
+/* ---------- Modo PÚBLICO: ciudadanos que llegan a la oficina con la cita de su trámite ----------
+   Verificación 1:1 (la cara contra la foto de SU documento), solo con consentimiento, con prueba de vida
+   y sin guardar nada. Quien no acepta, no coincide o es menor de edad pasa al mesón: nunca se le niega atención. */
+const MIN=60000;
+const VISITAS=[
+ {id:'mfr',  quien:'María Fernanda Rojas', cita:5,   consiente:true,  coincide:true},
+ {id:'hugo', quien:'Hugo Ramírez',         cita:15,  consiente:false, coincide:true},
+ {id:'mil',  quien:'Milagros Torres Huamán',cita:-10,consiente:true,  coincide:true},
+ {id:'ken',  quien:'Kenia Mercado',        cita:0,   consiente:true,  coincide:true, menor:true},
+ {id:'jhon', quien:'Jhon Alexander Ruiz',  cita:24*60+20, consiente:true, coincide:true},
+ {id:'and',  quien:'Andrés Salazar',       cita:25,  consiente:true,  coincide:true},
+ {id:'ahm',  quien:'Pedro González',       cita:-5,  consiente:true,  coincide:true},
+ {id:'luc',  quien:'Lucía Fernández',      cita:-120, consiente:true, coincide:true},
+ {id:'ajeno',quien:'Persona con el QR de Andrés Salazar', usa:'and', consiente:true, coincide:false},
+ {id:'foto', quien:'Foto de Pedro González frente a la cámara', usa:'ahm', consiente:true, coincide:true, foto:true},
+ {id:'sin',  quien:'Persona sin cita (consulta general)', sinCita:true}
+];
+const PUB={quien:'mfr',consiente:true,fase:'ESPERANDO',msg:'Muestre el código QR de su cita',tono:'neutro',prog:0,citas:null,eventos:[],turnoA:0,turnoG:0,timer:null};
+const nombreCorto=n=>{const p=n.split(/\s+/);return p[0]+(p[1]?' '+p[1][0]+'.':'');};
+const h24=t=>new Date(t).toLocaleTimeString('es-CL',{hour:'2-digit',minute:'2-digit',hour12:false});
+function pubCitas(){
+  if(PUB.citas)return PUB.citas;
+  PUB.citas={};
+  VISITAS.filter(v=>v.cita!==undefined).forEach(v=>{const c=S.cases.find(x=>x.nombre===v.quien);
+    PUB.citas[v.id]={id:v.id,quien:v.quien,folio:c?c.folio:'MIG-2026-'+v.id,caso:c||null,hora:now()+v.cita*MIN,estado:'Pendiente',turno:null,ident:null};});
+  return PUB.citas;
+}
+function pubEv(quien,folio,res,det){PUB.eventos.unshift({t:now(),quien,folio,res,det});PUB.eventos=PUB.eventos.slice(0,40);}
+function pubPintar(){const c=$('#accCam');if(!c)return;c.dataset.tono=PUB.tono;$('#accMsg').textContent=PUB.msg;$('#accAnillo').style.setProperty('--p',PUB.prog);
+  const v=VISITAS.find(x=>x.id===PUB.quien);$('#accCara').textContent=PUB.fase==='VERIFICANDO'?(v.foto?'🖼️':'🙂'):'';}
+function pubRefrescar(){const a=$('#accPanel');if(a)a.innerHTML=pubPanel();}
+function pubFin(ok,msg,tono){PUB.fase='RESULTADO';PUB.tono=tono||(ok?'ok':'error');PUB.prog=ok?1:0;PUB.msg=msg;pubPintar();pubRefrescar();
+  clearTimeout(PUB.t2);PUB.t2=setTimeout(()=>{if(PUB.fase==='RESULTADO'){PUB.fase='ESPERANDO';PUB.tono='neutro';PUB.prog=0;PUB.msg='Muestre el código QR de su cita';pubPintar();}},4500);}
+function pubMarcar(ci,ident){
+  ci.estado=ident==='VERIFICADA'?'Llegó · identidad verificada':'Llegó · verificar en mesón';ci.ident=ident;ci.turno='A-'+String(++PUB.turnoA).padStart(3,'0');
+  if(ci.caso){ci.caso.hist.push({t:now(),a:'Control de acceso',e:ident==='VERIFICADA'?`Llegó a la oficina (turno ${ci.turno}). Identidad verificada 1:1 contra la foto de su documento, con prueba de vida; no se guardó ningún dato biométrico.`:`Llegó a la oficina (turno ${ci.turno}). Identidad por verificar en el mesón con el documento físico.`});
+    audit('Control de acceso','Llegada a cita',ci.folio,ident==='VERIFICADA'?'Identidad verificada 1:1':'Verificación manual pendiente');}
+}
+function pubQR(){
+  if(PUB.fase!=='ESPERANDO'&&PUB.fase!=='RESULTADO')return;
+  const v=VISITAS.find(x=>x.id===PUB.quien),citas=pubCitas();
+  if(v.sinCita){const t='G-'+String(++PUB.turnoG).padStart(3,'0');pubEv(v.quien,'—','CONSULTA','Sin cita: turno de consulta general '+t);
+    return pubFin(true,`Sin cita: su número de consulta general es ${t}. Espere el llamado en la pantalla`,'aviso');}
+  const ci=citas[v.usa||v.id];
+  if(ci.estado!=='Pendiente'){pubEv(v.quien,ci.folio,'DERIVADO','QR de cita ya usado');return pubFin(false,'Esta cita ya registró su ingreso. Diríjase al mesón de atención');}
+  const dif=now()-ci.hora;
+  if(dif<-30*MIN){const dia=new Date(ci.hora).toDateString()===new Date().toDateString()?'hoy':'el '+new Date(ci.hora).toLocaleDateString('es-CL',{weekday:'long',day:'numeric',month:'long'});
+    pubEv(v.quien,ci.folio,'DERIVADO','Llegó antes de su ventana de cita');return pubFin(false,`Su cita es ${dia} a las ${h24(ci.hora)} h. Puede consultar en el mesón de informaciones`);}
+  if(dif>20*MIN){pubEv(v.quien,ci.folio,'DERIVADO','Cita vencida');return pubFin(false,`Su cita era a las ${h24(ci.hora)} h y ya venció. Reagende en el portal o consulte en el mesón`);}
+  // Cita válida
+  if(!PUB.consiente||v.menor&&false){pubMarcar(ci,'MESON');pubEv(v.quien,ci.folio,'INGRESO','Sin verificación facial (no la aceptó): identidad en el mesón');
+    return pubFin(true,`Bienvenido/a. Su número es ${ci.turno}. En el mesón le pedirán su documento`,'ok');}
+  PUB.fase='VERIFICANDO';PUB.tono='neutro';PUB.prog=0;PUB.msg='Cita válida. Mire a la cámara y parpadee';pubPintar();
+  const t0=now();clearInterval(PUB.timer);
+  PUB.timer=setInterval(()=>{const el=now()-t0;PUB.prog=Math.min(el/1800,v.foto?0.9:1);
+    if(el<1800){PUB.msg=el<900?'Cita válida. Mire a la cámara y parpadee':'Verificando con la foto de su documento…';pubPintar();return;}
+    if(v.foto&&el<4000){pubPintar();return;}
+    clearInterval(PUB.timer);
+    if(v.foto){pubEv(v.quien,ci.folio,'DERIVADO','Sin prueba de vida (foto o pantalla)');return pubFin(false,'No se pudo verificar. Diríjase al mesón de atención con su documento');}
+    if(!v.coincide){pubEv(v.quien,ci.folio,'DERIVADO','El rostro no coincide con el documento del folio');return pubFin(false,'No se pudo verificar. Diríjase al mesón de atención con su documento');}
+    pubMarcar(ci,'VERIFICADA');pubEv(v.quien,ci.folio,'INGRESO','Identidad verificada 1:1'+(v.menor?' · menor acompañante sin biometría':''));
+    pubFin(true,`Bienvenido/a, ${nombreCorto(v.quien)} Su número es ${ci.turno}${v.menor?'. El menor que la acompaña se identifica en el mesón':''}`);
+  },120);
+}
+function pubPanel(){
+  const citas=Object.values(pubCitas()).sort((a,b)=>a.hora-b.hora);
+  const hoy=citas.filter(c=>new Date(c.hora).toDateString()===new Date().toDateString());
+  const sala=hoy.filter(c=>c.turno).length+PUB.turnoG;
+  const ver=hoy.filter(c=>c.ident==='VERIFICADA').length,mes=hoy.filter(c=>c.ident==='MESON').length;
+  const der=PUB.eventos.filter(e=>e.res==='DERIVADO').length;
+  const k=(v,l,cl='')=>`<div class="kpi ${cl}"><div class="v">${v}</div><div class="l">${l}</div></div>`;
+  const al=[];const sinVida=PUB.eventos.filter(e=>e.det.startsWith('Sin prueba de vida')).length;if(sinVida)al.push(`${sinVida} intento(s) con una foto o pantalla: avisar a la guardia.`);
+  const noCoin=PUB.eventos.filter(e=>e.det.startsWith('El rostro no coincide')).length;if(noCoin)al.push(`${noCoin} persona(s) mostraron un QR cuyo documento no coincide con su rostro: verificar identidad en el mesón antes de atender.`);
+  const atras=hoy.filter(c=>c.estado==='Pendiente'&&now()-c.hora>20*MIN);
+  return `<div class="kpis">${k(sala,'En sala de espera')}${k(ver,'Identidad verificada al llegar','green')}${k(mes,'Por verificar en mesón')}${k(der,'Derivados a mesón',der?'red':'')}</div>
+   ${al.map(a=>`<div class="alertbox">${a}</div>`).join('')}
+   <h4>Citas de hoy</h4>
+   <div style="overflow:auto;max-height:260px"><table><thead><tr><th>Hora</th><th>Folio</th><th>Persona</th><th>Estado</th><th>Turno</th></tr></thead><tbody>
+   ${hoy.map(c=>`<tr><td>${h24(c.hora)}</td><td class="mono small">${c.folio}</td><td>${esc(c.quien)}</td><td>${c.estado==='Pendiente'?(now()-c.hora>20*MIN?'<span class="tag t-red">No se presentó</span>':'<span class="tag">Pendiente</span>'):`<span class="tag ${c.ident==='VERIFICADA'?'t-grn':'t-amb'}">${c.estado}</span>`}</td><td class="mono">${c.turno||'—'}</td></tr>`).join('')}</tbody></table></div>
+   <h4 style="margin-top:12px">Últimos eventos</h4>
+   <div style="overflow:auto;max-height:220px"><table><thead><tr><th>Hora</th><th>Persona</th><th>Resultado</th><th>Detalle</th></tr></thead><tbody>
+   ${PUB.eventos.map(e=>`<tr><td class="small">${new Date(e.t).toLocaleTimeString('es-CL')}</td><td>${esc(e.quien)}</td><td><span class="tag ${e.res==='INGRESO'?'t-grn':e.res==='CONSULTA'?'t-blue':'t-amb'}">${e.res}</span></td><td class="small">${esc(e.det)}</td></tr>`).join('')||'<tr><td colspan="4" class="small mut">Sin eventos todavía.</td></tr>'}</tbody></table></div>`;
+}
+function vAccesoPublico(){
+  pubCitas();
+  return `<div class="grid2"><div class="card"><h3>Torniquete de ingreso al área de atención</h3>
+   <div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:10px">
+    <label class="small">Quién llega <select onchange="PUB.quien=this.value;const v=VISITAS.find(x=>x.id===this.value);PUB.consiente=v.consiente!==false;render()">${VISITAS.map(v=>`<option value="${v.id}" ${PUB.quien===v.id?'selected':''}>${esc(v.quien)}</option>`).join('')}</select></label>
+    <label class="small" style="display:flex;gap:6px;align-items:center;align-self:flex-end;padding-bottom:10px"><input type="checkbox" style="width:auto;margin:0" ${PUB.consiente?'checked':''} onchange="PUB.consiente=this.checked"> Acepta verificación facial</label></div>
+   <div id="accCam" class="acc-cam" data-tono="${PUB.tono}"><div id="accCara" class="acc-cara"></div><div id="accAnillo" class="acc-anillo"></div><div id="accMsg" class="acc-msg">${esc(PUB.msg)}</div></div>
+   <div class="row" style="gap:8px;margin-top:10px"><button class="btn" onclick="pubQR()">Mostrar QR de la cita</button></div>
+   <p class="small mut" style="margin-top:10px">La persona muestra el QR de su cita (lo obtiene en el seguimiento de su trámite). Si acepta, el sistema compara su cara <b>solo con la foto de su propio documento</b>, con prueba de vida, y no guarda nada. Si no acepta, no coincide o es menor de edad, entra igual y se identifica en el mesón: la biometría nunca es requisito para ser atendido. Al pasar, el funcionario ve en la bandeja que la persona llegó.</p></div>
+   <div class="card"><h3>Sala de espera y citas (jefatura)</h3><div id="accPanel">${pubPanel()}</div></div></div>`;
+}
+
+function vAccesoFunc(){
+  const puerta=PUERTAS.find(x=>x.id===ACC.puerta);
+  return `<div class="grid2"><div class="card"><h3>Torniquete</h3>
+   <div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:10px">
+    <label class="small">Puerta <select onchange="ACC.puerta=this.value;ACC.qr=false;render()">${PUERTAS.map(p=>`<option value="${p.id}" ${ACC.puerta===p.id?'selected':''}>${p.n} (${p.nivel==='SENSIBLE'?'QR + rostro':'solo rostro'})</option>`).join('')}</select></label>
+    <label class="small">Quién se acerca <select onchange="if(ACC.quien!==this.value){ACC.quien=this.value;ACC.qr=false}">${PERSONAS_ACC.map(p=>`<option value="${p.id}" ${ACC.quien===p.id?'selected':''}>${esc(p.n)}</option>`).join('')}</select></label></div>
+   <div id="accCam" class="acc-cam" data-tono="${ACC.tono}"><div id="accCara" class="acc-cara"></div><div id="accAnillo" class="acc-anillo"></div><div id="accMsg" class="acc-msg">${esc(ACC.msg)}</div></div>
+   <div class="row" style="gap:8px;margin-top:10px"><button class="btn" onclick="accAcercar()">Acercarse a la cámara</button><button class="btn sec" onclick="accQR()">Mostrar QR del teléfono</button></div>
+   <p class="small mut" style="margin-top:10px">${puerta.nivel==='SENSIBLE'?'Puerta sensible: primero el QR personal (quién es) y luego el rostro (lo confirma), con un giro de cabeza al azar.':'Puerta común: basta el rostro; el QR es el respaldo para quien no enroló su cara.'} La entrada o salida se decide sola según si la persona figura dentro o fuera. Pruebe: la foto impresa, la persona suspendida, Det. C. Lagos en la sala de expedientes (sin permiso) o pasar dos veces seguidas.</p></div>
+   <div class="card"><h3>Aforo y eventos (jefatura)</h3><div id="accPanel">${accPanel()}</div>
+   <p class="small mut">En producción los rostros se guardan cifrados y nunca salen del servidor; cada evento queda en la auditoría sellada.</p></div></div>`;
 }
 
 /* =========================================================

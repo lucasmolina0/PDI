@@ -43,6 +43,17 @@ Esta prueba de concepto implementa en Google Cloud (región Santiago) el flujo d
 - La bandeja usa usuario y clave en vez del inicio de sesión con Entra ID.
 - **IA:** el diseño de PROD usa Microsoft Foundry (Azure OpenAI). El recurso Foundry que entregó el curso fue dado de baja antes de la entrega, así que la PoC usa **Gemini en Vertex AI**, que se cobra a los mismos créditos educativos de GCP y no necesita claves (Cloud Run se autentica con su cuenta de servicio, rol `aiplatform.user`). El código soporta los dos motores: con `./scripts/configurar_ia.sh` se cambia a Foundry sin tocar nada más. Si la IA falla, el trámite no se pierde: se clasifica con reglas simples y queda marcado.
 
+**Modo producción (`entorno = "prod"` en `terraform.tfvars`).** El mismo Terraform agrega el endurecimiento que la PoC no necesita (`terraform/produccion.tf`):
+
+| Control | Qué hace |
+|---|---|
+| Cloud Armor + balanceador HTTPS | Reglas OWASP (inyección SQL, XSS, archivos, ejecución remota, escáneres), máx. 10 envíos por minuto por IP con bloqueo de 10 min, defensa adaptativa ante DDoS. Cloud Run deja de aceptar tráfico directo de internet. Requiere `dominio` y un registro DNS hacia `terraform output ip_balanceador`. |
+| Llaves propias (Cloud KMS) | Cloud SQL, Cloud Storage y Secret Manager cifrados con una llave de la institución en Santiago, rotada cada 90 días. |
+| Cloud SQL solo con IP privada | Sin dirección pública. Cloud Run entra por la VPC y verifica el certificado de la base (TLS contra la CA de la instancia). |
+| Estado de Terraform protegido | `./scripts/estado_remoto.sh` lo mueve a un bucket versionado y sin acceso público (contiene las contraseñas generadas). |
+
+El firewall parte en modo «solo registrar» (`waf_solo_registrar = true`) para revisar falsos positivos en los logs; después se cambia a `false` para que bloquee. La llave de KMS se asigna a Cloud SQL al crear la instancia: un proyecto que ya corrió en `poc` debe crear la base de producción desde cero.
+
 ## 3. Requisitos
 
 - Un proyecto de GCP con facturación (créditos educativos) y rol **Propietario**.

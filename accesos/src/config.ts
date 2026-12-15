@@ -6,6 +6,7 @@ export interface Config {
   entorno: "local" | "produccion";
   urlPublica: string; // ej. https://accesos.ejemplo.cl (se usa para Origin y redirect OAuth)
   baseDatos: string; // sqlite://archivo.db o postgres://...
+  baseDatosCa?: string; // PEM de la CA de Cloud SQL (conexión por IP privada)
   claveSesiones: Uint8Array; // 32 bytes: firma de cookies y derivación
   claveAuditoria: Uint8Array; // 32 bytes: sella la cadena de auditoría (HMAC), sin ella no se puede rehacer
   proxiesConfiables: number; // saltos de proxy delante del servicio (Cloud Run directo = 1)
@@ -72,6 +73,7 @@ export function cargarConfig(env: Record<string, string | undefined> = process.e
     entorno,
     urlPublica,
     baseDatos: exigir("BASE_DATOS", env),
+    baseDatosCa: env.BASE_DATOS_CA?.trim() || undefined,
     claveSesiones: clave32("CLAVE_SESIONES", exigir("CLAVE_SESIONES", env)),
     claveAuditoria: clave32("CLAVE_AUDITORIA", exigir("CLAVE_AUDITORIA", env)),
     proxiesConfiables: Math.max(1, num("PROXIES_CONFIABLES", 1)),

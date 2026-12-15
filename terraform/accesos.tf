@@ -107,10 +107,16 @@ resource "google_secret_manager_secret" "acc" {
   secret_id = each.value
   replication {
     user_managed {
-      replicas { location = var.region }
+      replicas {
+        location = var.region
+        dynamic "customer_managed_encryption" {
+          for_each = local.prod ? [1] : []
+          content { kms_key_name = google_kms_crypto_key.datos[0].id }
+        }
+      }
     }
   }
-  depends_on = [google_project_service.apis]
+  depends_on = [google_project_service.apis, google_kms_crypto_key_iam_member.cifran]
 }
 
 resource "google_secret_manager_secret_version" "acc" {
@@ -121,7 +127,8 @@ resource "google_secret_manager_secret_version" "acc" {
     "accesos-clave-auditoria" = random_bytes.acc_auditoria[0].base64
     # Para rotar: agregar "k2:<nueva>," al inicio y re-cifrar; la k1 queda solo para descifrar.
     "accesos-claves-datos"  = "k1:${random_bytes.acc_datos[0].base64}"
-    "accesos-base-datos"    = "postgres://accesos:${random_password.acc_db[0].result}@localhost/accesos?host=/cloudsql/${google_sql_database_instance.db.connection_name}"
+    # POC: socket del conector. PROD: IP privada por la VPC con TLS verificado (BASE_DATOS_CA).
+    "accesos-base-datos" = local.prod ? "postgres://accesos:${random_password.acc_db[0].result}@${google_sql_database_instance.db.private_ip_address}:5432/accesos?sslmode=require" : "postgres://accesos:${random_password.acc_db[0].result}@localhost/accesos?host=/cloudsql/${google_sql_database_instance.db.connection_name}"
     "accesos-google-secret" = var.accesos_google_client_secret != "" ? var.accesos_google_client_secret : "sin-configurar"
   }[each.key]
 }
@@ -163,9 +170,23 @@ resource "google_cloud_run_v2_service" "accesos" {
       min_instance_count = local.prod ? 1 : 0
       max_instance_count = 4
     }
-    volumes {
-      name = "cloudsql"
-      cloud_sql_instance { instances = [google_sql_database_instance.db.connection_name] }
+    # POC: conector de Cloud SQL por socket. PROD: sin socket; sale por la VPC a la IP privada.
+    dynamic "volumes" {
+      for_each = local.prod ? [] : [1]
+      content {
+        name = "cloudsql"
+        cloud_sql_instance { instances = [google_sql_database_instance.db.connection_name] }
+      }
+    }
+    dynamic "vpc_access" {
+      for_each = local.prod ? [1] : []
+      content {
+        network_interfaces {
+          network    = google_compute_network.pdi[0].id
+          subnetwork = google_compute_subnetwork.run[0].id
+        }
+        egress = "PRIVATE_RANGES_ONLY"
+      }
     }
     containers {
       image = local.acc_imagen
@@ -173,9 +194,12 @@ resource "google_cloud_run_v2_service" "accesos" {
         limits   = { cpu = "1", memory = "512Mi" }
         cpu_idle = true
       }
-      volume_mounts {
-        name       = "cloudsql"
-        mount_path = "/cloudsql"
+      dynamic "volume_mounts" {
+        for_each = local.prod ? [] : [1]
+        content {
+          name       = "cloudsql"
+          mount_path = "/cloudsql"
+        }
       }
       dynamic "env" {
         for_each = {
@@ -186,6 +210,7 @@ resource "google_cloud_run_v2_service" "accesos" {
           CORREOS_AUDITOR     = join(",", var.accesos_correos_auditor)
           DOMINIOS_PERMITIDOS = join(",", var.accesos_dominios)
           PROXIES_CONFIABLES  = "1" # Cloud Run directo; con balanceador + Cloud Armor delante, "2"
+          BASE_DATOS_CA       = local.prod ? google_sql_database_instance.db.server_ca_cert[0].cert : ""
         }
         content {
           name  = env.key

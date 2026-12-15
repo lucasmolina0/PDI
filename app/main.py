@@ -40,7 +40,18 @@ log = logging.getLogger("pdi")
 # ---------------------------------------------------------------- configuración
 ZONA = ZoneInfo("America/Santiago")
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./local.db")
-if os.getenv("DB_SOCKET") and os.getenv("DB_PASSWORD"):   # Cloud SQL vía el conector de Cloud Run
+DB_CONNECT_ARGS: dict = {}
+if os.getenv("DB_HOST") and os.getenv("DB_PASSWORD"):     # PROD: Cloud SQL solo con IP privada, por la VPC
+    import ssl
+    from urllib.parse import quote
+    DATABASE_URL = f"postgresql+pg8000://pdi:{quote(os.environ['DB_PASSWORD'])}@{os.environ['DB_HOST']}:5432/tramites"
+    # TLS verificado contra la CA de la instancia: nadie dentro de la red puede hacerse pasar por la base.
+    # (El certificado de Cloud SQL no lleva la IP, por eso no se compara el nombre; la cadena sí se verifica.)
+    _ctx = ssl.create_default_context(cadata=os.environ["DB_CA"])
+    _ctx.check_hostname = False
+    _ctx.verify_flags &= ~ssl.VERIFY_X509_STRICT
+    DB_CONNECT_ARGS = {"ssl_context": _ctx}
+elif os.getenv("DB_SOCKET") and os.getenv("DB_PASSWORD"):  # POC: Cloud SQL vía el conector de Cloud Run
     from urllib.parse import quote
     DATABASE_URL = (f"postgresql+pg8000://pdi:{quote(os.environ['DB_PASSWORD'])}@/tramites"
                     f"?unix_sock={os.environ['DB_SOCKET']}")
@@ -83,7 +94,7 @@ def tipo_real(datos: bytes) -> tuple[str, str] | None:
 
 # ---------------------------------------------------------------- base de datos
 engine = create_engine(DATABASE_URL, pool_pre_ping=True,
-                       connect_args={"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {})
+                       connect_args={"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else DB_CONNECT_ARGS)
 SessionLocal = sessionmaker(bind=engine)
 Base = declarative_base()
 ahora = lambda: datetime.now(timezone.utc)

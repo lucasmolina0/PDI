@@ -11,7 +11,7 @@ if (cfg.entorno === "produccion" && !cfg.baseDatos.startsWith("postgres")) {
   throw new Error("En producción BASE_DATOS debe ser PostgreSQL (Cloud SQL): un archivo SQLite se pierde al reiniciar el contenedor");
 }
 
-const db = conectar(cfg.baseDatos);
+const db = conectar(cfg.baseDatos, cfg.baseDatosCa);
 await migrar(db);
 const repo = new Repositorio(db, new Cifrador(cfg.claveDatos, cfg.claveDatosActiva), cfg.claveAuditoria);
 

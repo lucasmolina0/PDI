@@ -28,3 +28,9 @@ entorno = "poc"
 # accesos_correos_auditor   = ["auditoria@ejemplo.cl"]
 # accesos_dominios          = []   # ej. ["institucion.cl"] si usan Google Workspace
 # El client secret NO va aquí: páselo con  TF_VAR_accesos_google_client_secret=... terraform apply
+
+# --- Producción (entorno = "prod") ---
+# entorno            = "prod"
+# dominio            = "tramites.ejemplo.cl"  # apunte un registro A a la IP que entrega "terraform output ip_balanceador"
+# waf_solo_registrar = true                   # primer despliegue: el firewall solo registra; tras revisar los logs, false
+# Antes del primer apply de prod: ./scripts/estado_remoto.sh  (estado en bucket protegido)

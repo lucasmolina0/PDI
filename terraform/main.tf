@@ -13,7 +13,8 @@
 terraform {
   required_version = ">= 1.5"
   required_providers {
-    google = { source = "hashicorp/google", version = "~> 6.0" }
+    google      = { source = "hashicorp/google", version = "~> 6.0" }
+    google-beta = { source = "hashicorp/google-beta", version = "~> 6.0" } # agentes de servicio para CMEK
     random = { source = "hashicorp/random", version = "~> 3.6" }
     null   = { source = "hashicorp/null", version = "~> 3.2" }
   }
@@ -22,6 +23,11 @@ terraform {
 }
 
 provider "google" {
+  project = var.project_id
+  region  = var.region
+}
+
+provider "google-beta" {
   project = var.project_id
   region  = var.region
 }
@@ -44,6 +50,7 @@ resource "google_project_service" "apis" {
   for_each = toset([
     "run.googleapis.com", "artifactregistry.googleapis.com", "sqladmin.googleapis.com",
     "pubsub.googleapis.com", "secretmanager.googleapis.com", "storage.googleapis.com", "iam.googleapis.com",
+    "compute.googleapis.com", "servicenetworking.googleapis.com", "cloudkms.googleapis.com",
     "cloudbuild.googleapis.com", "aiplatform.googleapis.com", "billingbudgets.googleapis.com",
   ])
   service            = each.value
@@ -88,6 +95,10 @@ resource "google_storage_bucket" "adjuntos" {
   public_access_prevention    = "enforced"
   force_destroy               = !local.prod # en PROD no se puede borrar un bucket con expedientes
   versioning { enabled = true }             # un archivo sobrescrito o borrado se puede recuperar
+  dynamic "encryption" {                    # PROD: cifrado con la llave propia de la PDI (CMEK)
+    for_each = local.prod ? [1] : []
+    content { default_kms_key_name = google_kms_crypto_key.datos[0].id }
+  }
   lifecycle_rule {
     condition { age = 90 }
     action {
@@ -103,7 +114,7 @@ resource "google_storage_bucket" "adjuntos" {
     action { type = "Delete" }
   }
   # La retención definitiva de expedientes la fija la normativa de archivo de la PDI (no se borra automáticamente).
-  depends_on = [google_project_service.apis]
+  depends_on = [google_project_service.apis, google_kms_crypto_key_iam_member.cifran]
 }
 
 # ----------------------------------------------------------------- Pub/Sub
@@ -196,6 +207,7 @@ resource "google_sql_database_instance" "db" {
   database_version    = "POSTGRES_15"
   region              = var.region
   deletion_protection = local.prod
+  encryption_key_name = local.prod ? google_kms_crypto_key.datos[0].id : null # PROD: CMEK (solo al crear la instancia)
   settings {
     edition                     = "ENTERPRISE"
     tier                        = local.prod ? var.db_tier_prod : "db-f1-micro"
@@ -205,9 +217,11 @@ resource "google_sql_database_instance" "db" {
     disk_autoresize             = true
     deletion_protection_enabled = local.prod
     ip_configuration {
-      # Tiene IP pública pero SIN redes autorizadas: solo se entra con el conector de Cloud SQL (IAM + TLS).
-      # En PROD se recomienda solo IP privada (VPC + Private Service Access).
-      ipv4_enabled = true
+      # POC: IP pública SIN redes autorizadas (solo se entra con el conector: IAM + TLS).
+      # PROD: solo IP privada en la VPC; sin dirección pública.
+      ipv4_enabled                                  = !local.prod
+      private_network                               = local.prod ? google_compute_network.pdi[0].id : null
+      enable_private_path_for_google_cloud_services = local.prod
       ssl_mode     = "ENCRYPTED_ONLY"
     }
     backup_configuration {
@@ -224,7 +238,7 @@ resource "google_sql_database_instance" "db" {
       query_insights_enabled = true
     }
   }
-  depends_on = [google_project_service.apis]
+  depends_on = [google_project_service.apis, google_service_networking_connection.sql, google_kms_crypto_key_iam_member.cifran]
 }
 
 resource "google_sql_database" "tramites" {
@@ -249,10 +263,16 @@ resource "google_secret_manager_secret" "s" {
   secret_id = each.value
   replication {
     user_managed {
-      replicas { location = var.region } # los secretos tampoco salen de Chile
+      replicas {
+        location = var.region # los secretos tampoco salen de Chile
+        dynamic "customer_managed_encryption" {
+          for_each = local.prod ? [1] : []
+          content { kms_key_name = google_kms_crypto_key.datos[0].id }
+        }
+      }
     }
   }
-  depends_on = [google_project_service.apis]
+  depends_on = [google_project_service.apis, google_kms_crypto_key_iam_member.cifran]
 }
 
 resource "google_secret_manager_secret_version" "v" {
@@ -313,7 +333,8 @@ resource "google_project_iam_audit_config" "datos" {
 resource "google_cloud_run_v2_service" "app" {
   name                = local.nombre
   location            = var.region
-  ingress             = "INGRESS_TRAFFIC_ALL"
+  # PROD: solo por el balanceador con Cloud Armor (Pub/Sub del mismo proyecto cuenta como interno).
+  ingress             = local.prod ? "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER" : "INGRESS_TRAFFIC_ALL"
   deletion_protection = local.prod
 
   template {
@@ -324,9 +345,23 @@ resource "google_cloud_run_v2_service" "app" {
       min_instance_count = local.prod ? 1 : 0 # PROD: sin arranque en frío para el ciudadano
       max_instance_count = 10
     }
-    volumes {
-      name = "cloudsql"
-      cloud_sql_instance { instances = [google_sql_database_instance.db.connection_name] }
+    # POC: conector de Cloud SQL por socket. PROD: sin socket; sale por la VPC a la IP privada.
+    dynamic "volumes" {
+      for_each = local.prod ? [] : [1]
+      content {
+        name = "cloudsql"
+        cloud_sql_instance { instances = [google_sql_database_instance.db.connection_name] }
+      }
+    }
+    dynamic "vpc_access" {
+      for_each = local.prod ? [1] : []
+      content {
+        network_interfaces {
+          network    = google_compute_network.pdi[0].id
+          subnetwork = google_compute_subnetwork.run[0].id
+        }
+        egress = "PRIVATE_RANGES_ONLY"
+      }
     }
     containers {
       image = local.imagen
@@ -334,9 +369,12 @@ resource "google_cloud_run_v2_service" "app" {
         limits   = { cpu = "1", memory = "1Gi" } # varios adjuntos en memoria + respuesta de la IA
         cpu_idle = true                          # facturación por petición
       }
-      volume_mounts {
-        name       = "cloudsql"
-        mount_path = "/cloudsql"
+      dynamic "volume_mounts" {
+        for_each = local.prod ? [] : [1]
+        content {
+          name       = "cloudsql"
+          mount_path = "/cloudsql"
+        }
       }
       dynamic "env" {
         for_each = {
@@ -345,7 +383,9 @@ resource "google_cloud_run_v2_service" "app" {
           TOPIC_INGESTA            = google_pubsub_topic.ingesta.name
           PUBSUB_AUDIENCE          = local.pubsub_audience
           PUBSUB_SA                = google_service_account.pubsub_push.email
-          DB_SOCKET                = "/cloudsql/${google_sql_database_instance.db.connection_name}/.s.PGSQL.5432"
+          DB_SOCKET                = local.prod ? "" : "/cloudsql/${google_sql_database_instance.db.connection_name}/.s.PGSQL.5432"
+          DB_HOST                  = local.prod ? google_sql_database_instance.db.private_ip_address : ""
+          DB_CA                    = local.prod ? google_sql_database_instance.db.server_ca_cert[0].cert : ""
           AUTH_MODO                = var.auth_modo
           IAP_AUDIENCE             = var.iap_audience
           VERTEX_MODEL             = var.vertex_model

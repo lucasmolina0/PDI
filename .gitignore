@@ -12,3 +12,4 @@ __pycache__/
 *.db
 node_modules/
 .pytest_cache/
+terraform/backend.tf
