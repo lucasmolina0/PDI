@@ -10,7 +10,7 @@ const cfg = cargarConfig();
 if (cfg.entorno === "produccion") throw new Error("demo-local no se ejecuta en producción");
 const db = conectar(cfg.baseDatos);
 await migrar(db);
-const repo = new Repositorio(db, new Cifrador(cfg.claveDatos, cfg.claveDatosActiva));
+const repo = new Repositorio(db, new Cifrador(cfg.claveDatos, cfg.claveDatosActiva), cfg.claveAuditoria);
 
 const puerta = await repo.crearPuerta({ nombre: "Acceso principal (demo)", nivel: "COMUN", sentido: "AMBOS" });
 const p = await repo.crearPersona({ identificador: `DEMO-${Date.now() % 10000}`, nombre: "Persona de Prueba", rol: "FUNCIONARIO" });

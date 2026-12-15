@@ -13,7 +13,7 @@ if (cfg.entorno === "produccion" && !cfg.baseDatos.startsWith("postgres")) {
 
 const db = conectar(cfg.baseDatos);
 await migrar(db);
-const repo = new Repositorio(db, new Cifrador(cfg.claveDatos, cfg.claveDatosActiva));
+const repo = new Repositorio(db, new Cifrador(cfg.claveDatos, cfg.claveDatosActiva), cfg.claveAuditoria);
 
 const build = await Bun.build({ entrypoints: [resolve(import.meta.dir, "src/cliente/app.ts")], minify: true, target: "browser" });
 if (!build.success) {
@@ -24,18 +24,21 @@ const app = await crearApp(cfg, repo, { clienteJs: await build.outputs[0]!.text(
 
 // Retención: los eventos de acceso se borran pasado el plazo configurado.
 const purgar = async () => {
+  await repo.purgarTemporales();
   const n = await repo.purgarEventos(cfg.retencionEventosDias);
   if (n) await repo.auditar("sistema", "PURGA_EVENTOS", null, { eliminados: n, dias: cfg.retencionEventosDias });
 };
 await purgar();
-setInterval(purgar, 24 * 3600_000);
+setInterval(purgar, 3600_000);
 
 const servidor = Bun.serve({
   port: cfg.puerto,
+  maxRequestBodySize: 512 * 1024, // corta cuerpos gigantes antes de leerlos (antes: 128 MB por defecto)
   fetch(req, srv) {
-    // En Cloud Run la IP real del cliente es la penúltima de X-Forwarded-For.
+    // Cada proxy de confianza AGREGA la IP que ve al final de X-Forwarded-For; lo que el cliente
+    // escribió queda a la izquierda. Se toma la entrada que puso el proxy más externo de confianza.
     const xff = (req.headers.get("x-forwarded-for") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
-    const ip = cfg.entorno === "produccion" && xff.length >= 2 ? xff[xff.length - 2]! : (srv.requestIP(req)?.address ?? "?");
+    const ip = cfg.entorno === "produccion" && xff.length >= cfg.proxiesConfiables ? xff[xff.length - cfg.proxiesConfiables]! : (srv.requestIP(req)?.address ?? "?");
     return app.fetch(req, ip);
   },
 });

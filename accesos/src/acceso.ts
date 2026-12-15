@@ -41,8 +41,11 @@ const MENSAJES: Record<string, string> = {
   QR_SOLO_NO_PERMITIDO: "Esta puerta exige QR + rostro",
   PUERTA_NO_ASIGNADA: "Torniquete sin puerta asignada",
   ENFRIAMIENTO: "Demasiados intentos fallidos. Espere 30 segundos",
+  YA_REGISTRADO: "Su paso ya quedó registrado. Avance, por favor",
   CONCEDIDO: "Acceso concedido",
 };
+
+const FALLOS_IDENTIDAD = ["NO_COINCIDE", "AMBIGUO", "RETO_NO_CUMPLIDO", "QR_INVALIDO", "QR_REUSADO", "DESAFIO_INVALIDO"];
 
 const saludo = (nombre: string) => {
   const [n, a] = nombre.split(/\s+/);
@@ -55,21 +58,15 @@ export function leerQR(texto: string): { personaId: string; codigo: string } | n
 }
 
 export class ServicioAcceso {
-  // intentos fallidos por dispositivo: frena ataques de presentación (fotos, videos)
-  private fallos = new Map<string, number[]>();
-
   constructor(
     private repo: Repositorio,
     private cfg: Config
   ) {}
 
-  private enfriando(dispId: string): boolean {
-    const t = (this.fallos.get(dispId) ?? []).filter((x) => x > Date.now() - 60_000);
-    this.fallos.set(dispId, t);
-    return t.length >= 5 && t.at(-1)! > Date.now() - 30_000;
-  }
-  private fallo(dispId: string) {
-    this.fallos.set(dispId, [...(this.fallos.get(dispId) ?? []), Date.now()]);
+  /** 5 fallos de identidad en 1 min -> torniquete en pausa 30 s (frena ataques con fotos o videos). */
+  private async enfriando(dispId: string): Promise<boolean> {
+    const f = await this.repo.fallosRecientes(dispId, FALLOS_IDENTIDAD, 60_000);
+    return f.n >= 5 && !!f.ultimo && Date.parse(f.ultimo) > Date.now() - 30_000;
   }
 
   private async puertaDe(d: Dispositivo): Promise<Puerta | null> {
@@ -77,7 +74,6 @@ export class ServicioAcceso {
   }
 
   private async denegar(d: Dispositivo, codigo: string, extra: { persona?: string | null; metodo: string; detalle?: string }) {
-    if (["NO_COINCIDE", "AMBIGUO", "RETO_NO_CUMPLIDO", "QR_INVALIDO", "QR_REUSADO"].includes(codigo)) this.fallo(d.id);
     await this.repo.registrarEvento({
       persona_id: extra.persona ?? null,
       puerta_id: d.puerta_id,
@@ -109,7 +105,7 @@ export class ServicioAcceso {
   async iniciar(d: Dispositivo, qr?: string): Promise<{ desafio: string; reto: Reto; expira: string } | Resultado> {
     const puerta = await this.puertaDe(d);
     if (!puerta) return this.denegar(d, "PUERTA_NO_ASIGNADA", { metodo: "ROSTRO" });
-    if (this.enfriando(d.id)) return { concedido: false, codigo: "ENFRIAMIENTO", mensaje: MENSAJES.ENFRIAMIENTO! };
+    if (await this.enfriando(d.id)) return { concedido: false, codigo: "ENFRIAMIENTO", mensaje: MENSAJES.ENFRIAMIENTO! };
 
     let personaId: string | null = null;
     if (qr) {
@@ -130,7 +126,7 @@ export class ServicioAcceso {
   async verificarRostro(d: Dispositivo, desafioId: string, muestrasCrudas: unknown): Promise<Resultado> {
     const puerta = await this.puertaDe(d);
     if (!puerta) return this.denegar(d, "PUERTA_NO_ASIGNADA", { metodo: "ROSTRO" });
-    if (this.enfriando(d.id)) return { concedido: false, codigo: "ENFRIAMIENTO", mensaje: MENSAJES.ENFRIAMIENTO! };
+    if (await this.enfriando(d.id)) return { concedido: false, codigo: "ENFRIAMIENTO", mensaje: MENSAJES.ENFRIAMIENTO! };
 
     const des = await this.repo.consumirDesafio(String(desafioId ?? ""), d.id);
     if (!des) return this.denegar(d, "DESAFIO_INVALIDO", { metodo: "ROSTRO" });
@@ -155,7 +151,7 @@ export class ServicioAcceso {
   async accesoSoloQR(d: Dispositivo, qr: string): Promise<Resultado> {
     const puerta = await this.puertaDe(d);
     if (!puerta) return this.denegar(d, "PUERTA_NO_ASIGNADA", { metodo: "QR" });
-    if (this.enfriando(d.id)) return { concedido: false, codigo: "ENFRIAMIENTO", mensaje: MENSAJES.ENFRIAMIENTO! };
+    if (await this.enfriando(d.id)) return { concedido: false, codigo: "ENFRIAMIENTO", mensaje: MENSAJES.ENFRIAMIENTO! };
     if (puerta.nivel === "SENSIBLE") return this.denegar(d, "QR_SOLO_NO_PERMITIDO", { metodo: "QR" });
     const v = await this.validarQR(qr);
     if ("error" in v) return this.denegar(d, v.error, { metodo: "QR", persona: v.personaId });
@@ -168,13 +164,16 @@ export class ServicioAcceso {
     if (p.estado !== "ACTIVA") return this.denegar(d, "SUSPENDIDA", { metodo, persona: p.id });
     if (!(await this.repo.tienePermiso(p.id, puerta.id))) return this.denegar(d, "SIN_PERMISO", { metodo, persona: p.id });
 
+    const ultimo = await this.repo.ultimoPasoConcedido(p.id, puerta.id);
+    if (ultimo && Date.parse(ultimo) > Date.now() - this.cfg.repeticionMs)
+      return { concedido: false, codigo: "YA_REGISTRADO", mensaje: MENSAJES.YA_REGISTRADO!, saludo: saludo(p.nombre) };
+
     // sentido automático: lo fija la puerta o, si es de doble sentido, la presencia actual
     const sentido: Sentido =
       puerta.sentido === "AMBOS" ? ((await this.repo.presencia(p.id)) === "DENTRO" ? "SALIDA" : "ENTRADA") : puerta.sentido;
     if (!(await this.repo.moverPresencia(p.id, sentido)))
       return this.denegar(d, "ANTIPASSBACK", { metodo, persona: p.id, detalle: sentido });
 
-    this.fallos.delete(d.id);
     await this.repo.registrarEvento({
       persona_id: p.id,
       puerta_id: puerta.id,

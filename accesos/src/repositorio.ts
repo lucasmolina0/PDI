@@ -3,7 +3,7 @@
 // son UPDATE condicionales atómicos: si dos torniquetes procesan lo mismo, solo uno gana.
 
 import { type Db, esPostgres } from "./db";
-import { Cifrador, aleatorio, sha256 } from "./cripto";
+import { Cifrador, aleatorio, hmac, sha256 } from "./cripto";
 import { generarSecreto } from "./totp";
 import type { Reto } from "./biometria";
 
@@ -50,8 +50,14 @@ function codigoHumano(): string {
 export class Repositorio {
   constructor(
     readonly db: Db,
-    private cif: Cifrador
+    private cif: Cifrador,
+    private claveAuditoria: Uint8Array
   ) {}
+
+  /** Sello de una fila de auditoría: HMAC con clave propia (quien solo tenga la BD no puede rehacer la cadena). */
+  private sello(previo: string, f: { seq: number; ocurrido: string; actor: string; accion: string; objeto: string | null; detalle: string | null }) {
+    return hmac(this.claveAuditoria, JSON.stringify([previo, f.seq, f.ocurrido, f.actor, f.accion, f.objeto, f.detalle]));
+  }
 
   // ---------------- personas ----------------
   async crearPersona(p: { identificador: string; nombre: string; rol: Rol }): Promise<Persona> {
@@ -82,8 +88,9 @@ export class Repositorio {
   async cambiarEstado(id: string, estado: "ACTIVA" | "SUSPENDIDA") {
     await this.db`UPDATE personas SET estado = ${estado}, actualizado = ${ahora()} WHERE id = ${id}`;
     if (estado === "SUSPENDIDA") {
-      // suspender corta todo: revoca teléfonos de la persona
+      // suspender corta todo: revoca teléfonos y borra el secreto QR (al reactivar se emite uno nuevo)
       await this.db`UPDATE dispositivos SET revocado = 1 WHERE persona_id = ${id}`;
+      await this.db`DELETE FROM credenciales_qr WHERE persona_id = ${id}`;
     }
   }
 
@@ -242,7 +249,10 @@ export class Repositorio {
   }
 
   async revocarDispositivo(id: string) {
+    const [d] = (await this.db`SELECT tipo, persona_id FROM dispositivos WHERE id = ${id}`) as any[];
     await this.db`UPDATE dispositivos SET revocado = 1 WHERE id = ${id}`;
+    // Un teléfono revocado podría seguir generando QR sin red: se borra el secreto en el servidor.
+    if (d?.tipo === "TELEFONO" && d.persona_id) await this.db`DELETE FROM credenciales_qr WHERE persona_id = ${d.persona_id}`;
   }
 
   // ---------------- desafíos de prueba de vida ----------------
@@ -336,6 +346,27 @@ export class Repositorio {
       ORDER BY e.ocurrido DESC LIMIT ${lim}`;
   }
 
+  /** Fallos recientes del dispositivo (en BD: vale aunque haya varias instancias de Cloud Run). */
+  async fallosRecientes(dispositivoId: string, codigos: string[], ventanaMs: number): Promise<{ n: number; ultimo: string | null }> {
+    const desde = new Date(Date.now() - ventanaMs).toISOString();
+    const [f] = (await this.db`SELECT COUNT(*) AS n, MAX(ocurrido) AS ultimo FROM eventos_acceso
+      WHERE dispositivo_id = ${dispositivoId} AND resultado = 'DENEGADO' AND codigo IN ${this.db(codigos)} AND ocurrido >= ${desde}`) as any[];
+    return { n: Number(f?.n ?? 0), ultimo: f?.ultimo ?? null };
+  }
+
+  async ultimoPasoConcedido(personaId: string, puertaId: string): Promise<string | null> {
+    const [f] = (await this.db`SELECT MAX(ocurrido) AS t FROM eventos_acceso
+      WHERE persona_id = ${personaId} AND puerta_id = ${puertaId} AND resultado = 'CONCEDIDO'`) as any[];
+    return f?.t ?? null;
+  }
+
+  /** Limpia desafíos y sesiones vencidas para que las tablas no crezcan sin fin. */
+  async purgarTemporales() {
+    const t = ahora();
+    await this.db`DELETE FROM desafios WHERE expira < ${t}`;
+    await this.db`DELETE FROM sesiones WHERE expira < ${t}`;
+  }
+
   async purgarEventos(dias: number): Promise<number> {
     const limite = new Date(Date.now() - dias * 86_400_000).toISOString();
     return afectadas(await this.db`DELETE FROM eventos_acceso WHERE ocurrido < ${limite}`);
@@ -356,7 +387,7 @@ export class Repositorio {
         objeto: objeto ?? null,
         detalle: detalle == null ? null : JSON.stringify(detalle),
       };
-      const hash = await sha256(JSON.stringify([previo, fila.seq, fila.ocurrido, fila.actor, fila.accion, fila.objeto, fila.detalle]));
+      const hash = await this.sello(previo, fila);
       await tx`INSERT INTO auditoria ${tx({ ...fila, hash_previo: previo, hash })}`;
     });
   }
@@ -371,7 +402,7 @@ export class Repositorio {
     let previo = "GENESIS";
     let esperado = 1;
     for (const f of filas) {
-      const h = await sha256(JSON.stringify([previo, Number(f.seq), f.ocurrido, f.actor, f.accion, f.objeto, f.detalle]));
+      const h = await this.sello(previo, { seq: Number(f.seq), ocurrido: f.ocurrido, actor: f.actor, accion: f.accion, objeto: f.objeto, detalle: f.detalle });
       if (Number(f.seq) !== esperado || f.hash_previo !== previo || f.hash !== h) return Number(f.seq);
       previo = f.hash;
       esperado++;

@@ -14,6 +14,7 @@ export function configPrueba(extra: Record<string, string> = {}) {
     URL_PUBLICA: ORIGEN,
     BASE_DATOS: process.env.PRUEBAS_PG ?? "sqlite://:memory:",
     CLAVE_SESIONES: clave(),
+    CLAVE_AUDITORIA: clave(),
     CLAVES_DATOS: `k1:${clave()}`,
     CORREOS_ADMIN: "jefa@pdi-prueba.cl",
     CORREOS_AUDITOR: "auditor@pdi-prueba.cl",
@@ -22,15 +23,16 @@ export function configPrueba(extra: Record<string, string> = {}) {
   });
 }
 
-export async function entorno() {
-  const cfg = configPrueba();
+export async function entorno(extra: Record<string, string> = {}) {
+  // REPETICION_MS=0 para poder simular entrada y salida seguidas; hay una prueba aparte con 60 s.
+  const cfg = configPrueba({ REPETICION_MS: "0", ...extra });
   const db = conectar(cfg.baseDatos);
   if (process.env.PRUEBAS_PG) {
     for (const t of ["auditoria", "eventos_acceso", "sesiones", "desafios", "dispositivos", "presencia", "permisos", "puertas", "credenciales_qr", "plantillas", "personas"])
       await db.unsafe(`DROP TABLE IF EXISTS ${t} CASCADE`);
   }
   await migrar(db);
-  const repo = new Repositorio(db, new Cifrador(cfg.claveDatos, cfg.claveDatosActiva));
+  const repo = new Repositorio(db, new Cifrador(cfg.claveDatos, cfg.claveDatosActiva), cfg.claveAuditoria);
   const app = await crearApp(cfg, repo, { clienteJs: "// cliente" });
   return { cfg, db, repo, app };
 }

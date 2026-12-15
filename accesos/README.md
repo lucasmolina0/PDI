@@ -62,6 +62,20 @@ La lógica está en `src/cliente/motorAcceso.ts` y se prueba sin cámara en `tes
 | SQLite dentro del contenedor (se borra al reiniciar) | `Bun.SQL`: el mismo código usa SQLite en local y PostgreSQL (Cloud SQL) en producción. |
 | `oven/bun:latest` | Versión fijada, usuario sin privilegios, dependencias con `--frozen-lockfile`. |
 
+**Segunda revisión (fallas encontradas en la versión nueva y corregidas):**
+
+| Falla | Corrección |
+|---|---|
+| Si la persona se quedaba frente a la cámara después de entrar, a los 3 s se le marcaba una SALIDA falsa | Tras pasar, esa persona no se reprocesa en la misma puerta por 60 s («Su paso ya quedó registrado») |
+| Revocar un teléfono no impedía que siguiera generando QR válidos sin red | Revocar o suspender borra el secreto QR en el servidor |
+| Si se quitaba un correo de la lista de administradores, su sesión seguía viva hasta 8 h | El rol se revalida en cada solicitud contra la configuración vigente |
+| La IP para limitar intentos se tomaba de una posición de X-Forwarded-For que el cliente podía falsificar | Se cuenta desde la derecha según los proxies de confianza (`PROXIES_CONFIABLES`) |
+| El enfriamiento tras 5 fallos vivía en memoria: con varias instancias se podía evadir | Se calcula desde la base de datos |
+| La cadena de auditoría usaba SHA-256 sin clave: con acceso a la BD se podía rehacer entera | Sello HMAC con `CLAVE_AUDITORIA`, una clave aparte |
+| El servidor aceptaba cuerpos de hasta 128 MB antes de revisarlos | Corte a 512 KB en el propio servidor |
+| Desafíos y sesiones vencidas se acumulaban sin límite | Purga cada hora |
+| Un token de torniquete robado servía desde cualquier red | Opcional: `IPS_TORNIQUETES` limita los torniquetes a la red del recinto |
+
 ## 5. Arquitectura
 
 - **Cloud Run `pdi-accesos`**, en la misma región (Santiago) y el mismo proyecto GCP que trámites, con su propia base de datos, usuario, cuenta de servicio y secretos (`terraform/accesos.tf`).
@@ -75,7 +89,7 @@ La lógica está en `src/cliente/motorAcceso.ts` y se prueba sin cámara en `tes
 cd accesos
 bun install
 cp .env.example .env      # complete las claves con: openssl rand -base64 32
-bun test                  # 55 pruebas
+bun test                  # 62 pruebas
 bun run dev               # http://localhost:8080
 bun scripts/demo-local.ts # crea datos de demo y códigos para /torniquete y /credencial
 ```
@@ -108,10 +122,12 @@ Las pruebas cubren lo siguiente, con rostros sintéticos y nunca reales:
    - Letrero visible en la puerta.
    - Procedimiento para que la persona pida borrar su rostro.
 8. **Retención:** los eventos se borran a los 730 días (`RETENCION_EVENTOS_DIAS`). El rostro se borra al eliminar a la persona o a pedido.
-9. **Separación de funciones:** quien administra personas no puede borrar la auditoría. El AUDITOR solo lee. Cada consulta de eventos queda registrada.
-10. **Incidentes:** un acceso indebido a rostros se reporta según la Ley 21.663 (ANCI).
+9. **Regla de dos personas para enrolar:** hoy un administrador podría enrolar la cara de una persona en la ficha de otra. En producción, el enrolamiento debe hacerse con el documento físico a la vista y quedar aprobado por un segundo funcionario.
+10. **Una cámara por sentido y torniquete físico anti-colado:** el software no detecta que dos personas pasen con un solo rostro; eso lo resuelve el torniquete (un giro por acceso).
+11. **Separación de funciones:** quien administra personas no puede borrar la auditoría. El AUDITOR solo lee. Cada consulta de eventos queda registrada.
+12. **Incidentes:** un acceso indebido a rostros se reporta según la Ley 21.663 (ANCI).
 
 **Operación**
-11. **Operación sin red (fase 2):** padrón offline cifrado solo para puertas COMUNES, limitado a las personas de esa puerta, con vencimiento de 24 h y llave no extraíble del equipo. Las puertas sensibles siguen fallando cerrado.
-12. **Seguridad perimetral:** Cloud Armor delante, alertas ante muchos rechazos seguidos en un torniquete, y la clave de datos en Cloud KMS (cifrado de sobre) en vez de Secret Manager.
-13. **Integración con trámites:** la misma identidad institucional (Google/IAP) sirve para la bandeja y la consola. Un detective suspendido en un sistema debe quedar suspendido en ambos (sincronización por correo institucional).
+13. **Operación sin red (fase 2):** padrón offline cifrado solo para puertas COMUNES, limitado a las personas de esa puerta, con vencimiento de 24 h y llave no extraíble del equipo. Las puertas sensibles siguen fallando cerrado.
+14. **Seguridad perimetral:** Cloud Armor delante, alertas ante muchos rechazos seguidos en un torniquete, y la clave de datos en Cloud KMS (cifrado de sobre) en vez de Secret Manager.
+15. **Integración con trámites:** la misma identidad institucional (Google/IAP) sirve para la bandeja y la consola. Un detective suspendido en un sistema debe quedar suspendido en ambos (sincronización por correo institucional).

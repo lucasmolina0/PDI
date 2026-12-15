@@ -112,11 +112,20 @@ ${vista === "torniquete" || vista === "admin" ? '<script src="/vendor/face-api.j
   async function sesionAdmin(req: Request, roles: RolAdmin[]): Promise<{ correo: string; rol: RolAdmin }> {
     const s = await repo.sesion(cookie(req, "__Host-sesion") ?? "");
     if (!s) throw new ErrorHttp(401, "Inicie sesión");
+    // El rol se vuelve a comprobar contra la configuración vigente: si a alguien se le quita
+    // el acceso, su sesión abierta deja de servir de inmediato (no espera 8 h).
+    const vigente = cfg.correosAdmin.has(s.correo) ? "ADMIN" : cfg.correosAuditor.has(s.correo) ? "AUDITOR" : null;
+    if (!vigente || vigente !== s.rol) {
+      await repo.cerrarSesion(cookie(req, "__Host-sesion")!);
+      throw new ErrorHttp(401, "Su acceso cambió. Inicie sesión nuevamente");
+    }
     if (!roles.includes(s.rol as RolAdmin)) throw new ErrorHttp(403, "Sin permiso para esta acción");
     return s as { correo: string; rol: RolAdmin };
   }
 
-  async function dispositivo(req: Request, tipo: Dispositivo["tipo"]): Promise<Dispositivo> {
+  async function dispositivo(req: Request, tipo: Dispositivo["tipo"], ip: string): Promise<Dispositivo> {
+    if (tipo === "TORNIQUETE" && cfg.ipsTorniquetes.length && !cfg.ipsTorniquetes.some((p) => ip.startsWith(p)))
+      throw new ErrorHttp(401, "Dispositivo no autorizado desde esta red");
     const d = await repo.dispositivoPorToken(cookie(req, "__Host-disp") ?? "");
     if (!d || d.tipo !== tipo) throw new ErrorHttp(401, "Dispositivo no autorizado");
     return d;
@@ -319,28 +328,28 @@ ${vista === "torniquete" || vista === "admin" ? '<script src="/vendor/face-api.j
     }
 
     if (ruta === "/api/torniquete/yo" && m === "GET") {
-      const d = await dispositivo(req, "TORNIQUETE");
+      const d = await dispositivo(req, "TORNIQUETE", ip);
       const p = d.puerta_id ? await repo.puerta(d.puerta_id) : null;
       return json({ nombre: d.nombre, puerta: p });
     }
     if (ruta === "/api/acceso/desafio" && m === "POST") {
-      const d = await dispositivo(req, "TORNIQUETE");
+      const d = await dispositivo(req, "TORNIQUETE", ip);
       const b = await cuerpo(req);
       return json(await acceso.iniciar(d, typeof b.qr === "string" ? b.qr.slice(0, 200) : undefined));
     }
     if (ruta === "/api/acceso/rostro" && m === "POST") {
-      const d = await dispositivo(req, "TORNIQUETE");
+      const d = await dispositivo(req, "TORNIQUETE", ip);
       const b = await cuerpo(req);
       return json(await acceso.verificarRostro(d, b.desafio, b.muestras));
     }
     if (ruta === "/api/acceso/qr" && m === "POST") {
-      const d = await dispositivo(req, "TORNIQUETE");
+      const d = await dispositivo(req, "TORNIQUETE", ip);
       const b = await cuerpo(req);
       return json(await acceso.accesoSoloQR(d, texto(b.qr, 200, "qr")));
     }
 
     if (ruta === "/api/credencial/yo" && m === "GET") {
-      const d = await dispositivo(req, "TELEFONO");
+      const d = await dispositivo(req, "TELEFONO", ip);
       const p = await repo.persona(d.persona_id!);
       if (!p || p.estado !== "ACTIVA") throw new ErrorHttp(403, "Credencial suspendida");
       return json({ nombre: p.nombre, presencia: await repo.presencia(p.id) });

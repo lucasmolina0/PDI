@@ -231,3 +231,75 @@ describe("Auditoría y concurrencia", () => {
     expect(rs.filter(Boolean).length).toBe(1);
   });
 });
+
+describe("Segunda auditoría de seguridad", () => {
+  test("si la persona se queda frente a la cámara, no se le marca una SALIDA falsa", async () => {
+    await E.db.close();
+    E = await entorno({ REPETICION_MS: "60000" });
+    const id = await E.repo.crearSesion("jefa@pdi-prueba.cl", "ADMIN");
+    admin = cliente(E.app, `__Host-sesion=${id}`);
+    const { p, rostro, torniquete } = await preparar();
+    expect((await pasarRostro(torniquete, rostro)).sentido).toBe("ENTRADA");
+    expect(await pasarRostro(torniquete, rostro)).toMatchObject({ concedido: false, codigo: "YA_REGISTRADO" });
+    expect(await E.repo.presencia(p.id)).toBe("DENTRO");
+  });
+
+  test("revocar el teléfono invalida su QR aunque el teléfono siga generando códigos sin red", async () => {
+    const { p, torniquete } = await preparar();
+    const { qr } = await qrDe(torniquete, p.id);
+    const disp = ((await admin.pedir("GET", "/api/dispositivos")).datos as any[]).find((d) => d.tipo === "TELEFONO" && Number(d.activado));
+    await admin.pedir("POST", `/api/dispositivos/${disp.id}/revocar`);
+    expect((await torniquete.pedir("POST", "/api/acceso/qr", { qr: await qr() })).datos).toMatchObject({ concedido: false, codigo: "QR_INVALIDO" });
+  });
+
+  test("suspender a la persona también invalida su QR", async () => {
+    const { p, torniquete } = await preparar();
+    const { qr } = await qrDe(torniquete, p.id);
+    await admin.pedir("PATCH", `/api/personas/${p.id}/estado`, { estado: "SUSPENDIDA" });
+    await admin.pedir("PATCH", `/api/personas/${p.id}/estado`, { estado: "ACTIVA" });
+    expect((await torniquete.pedir("POST", "/api/acceso/qr", { qr: await qr() })).datos.concedido).toBe(false);
+  });
+
+  test("quitar un correo de la lista corta su sesión abierta de inmediato", async () => {
+    const id = await E.repo.crearSesion("exjefe@pdi-prueba.cl", "ADMIN"); // ya no está en CORREOS_ADMIN
+    const c = cliente(E.app, `__Host-sesion=${id}`);
+    expect((await c.pedir("GET", "/api/personas")).estado).toBe(401);
+    expect(await E.repo.sesion(id)).toBeNull();
+  });
+
+  test("el enfriamiento vive en la base de datos (sirve con varias instancias)", async () => {
+    const { rostro, torniquete } = await preparar();
+    for (let i = 0; i < 5; i++) await pasarRostro(torniquete, persona());
+    // una instancia "nueva" del servicio, con la misma BD
+    const { ServicioAcceso } = await import("../src/acceso");
+    const otra = new ServicioAcceso(E.repo, E.cfg);
+    const disp = ((await admin.pedir("GET", "/api/dispositivos")).datos as any[]).find((d) => d.tipo === "TORNIQUETE");
+    const r = await otra.iniciar({ id: disp.id, tipo: "TORNIQUETE", puerta_id: disp.puerta_id, persona_id: null, nombre: "T1" });
+    expect(r).toMatchObject({ codigo: "ENFRIAMIENTO" });
+    void rostro;
+  });
+
+  test("la auditoría está sellada con clave: rehacer los hashes sin ella se detecta", async () => {
+    await preparar();
+    const filas = (await E.db`SELECT * FROM auditoria ORDER BY seq`) as any[];
+    // un atacante con acceso a la BD cambia una fila y recalcula la cadena con SHA-256 sin clave
+    const { sha256 } = await import("../src/cripto");
+    let previo = "GENESIS";
+    for (const f of filas) {
+      const actor = f.seq === 2 ? "inocente@x.cl" : f.actor;
+      const hash = await sha256(JSON.stringify([previo, Number(f.seq), f.ocurrido, actor, f.accion, f.objeto, f.detalle]));
+      await E.db`UPDATE auditoria SET actor = ${actor}, hash_previo = ${previo}, hash = ${hash} WHERE seq = ${f.seq}`;
+      previo = hash;
+    }
+    expect((await admin.pedir("GET", "/api/auditoria")).datos.alterada_desde).toBe(1);
+  });
+
+  test("torniquetes restringidos a la red del recinto", async () => {
+    await E.db.close();
+    E = await entorno({ IPS_TORNIQUETES: "10.20." });
+    const id = await E.repo.crearSesion("jefa@pdi-prueba.cl", "ADMIN");
+    admin = cliente(E.app, `__Host-sesion=${id}`);
+    const { torniquete } = await preparar(); // el cliente de prueba llega con ip "local"
+    expect((await torniquete.pedir("POST", "/api/acceso/desafio", {})).estado).toBe(401);
+  });
+});

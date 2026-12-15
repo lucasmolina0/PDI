@@ -54,7 +54,7 @@ locals {
   acc_hash      = sha1(join("", [for f in sort(fileset("${path.module}/../accesos", "**")) : filesha1("${path.module}/../accesos/${f}") if !startswith(f, "node_modules/") && !endswith(f, ".db") && !endswith(f, ".sqlite") && !startswith(f, ".env")]))
   acc_imagen    = "${var.region}-docker.pkg.dev/${var.project_id}/${local.nombre}/accesos:${substr(local.acc_hash, 0, 12)}"
   acc_url       = var.accesos_url_publica != "" ? var.accesos_url_publica : "https://${local.acc_nombre}-${data.google_project.this.number}.${var.region}.run.app"
-  acc_secretos  = ["accesos-clave-sesiones", "accesos-claves-datos", "accesos-base-datos", "accesos-google-secret"]
+  acc_secretos  = ["accesos-clave-sesiones", "accesos-clave-auditoria", "accesos-claves-datos", "accesos-base-datos", "accesos-google-secret"]
 }
 
 resource "null_resource" "imagen_accesos" {
@@ -92,6 +92,11 @@ resource "random_bytes" "acc_sesiones" {
   length = 32
 }
 
+resource "random_bytes" "acc_auditoria" {
+  count  = local.acc
+  length = 32
+}
+
 resource "random_bytes" "acc_datos" {
   count  = local.acc
   length = 32
@@ -112,7 +117,8 @@ resource "google_secret_manager_secret_version" "acc" {
   for_each = google_secret_manager_secret.acc
   secret   = each.value.id
   secret_data = {
-    "accesos-clave-sesiones" = random_bytes.acc_sesiones[0].base64
+    "accesos-clave-sesiones"  = random_bytes.acc_sesiones[0].base64
+    "accesos-clave-auditoria" = random_bytes.acc_auditoria[0].base64
     # Para rotar: agregar "k2:<nueva>," al inicio y re-cifrar; la k1 queda solo para descifrar.
     "accesos-claves-datos"  = "k1:${random_bytes.acc_datos[0].base64}"
     "accesos-base-datos"    = "postgres://accesos:${random_password.acc_db[0].result}@localhost/accesos?host=/cloudsql/${google_sql_database_instance.db.connection_name}"
@@ -179,6 +185,7 @@ resource "google_cloud_run_v2_service" "accesos" {
           CORREOS_ADMIN       = join(",", var.accesos_correos_admin)
           CORREOS_AUDITOR     = join(",", var.accesos_correos_auditor)
           DOMINIOS_PERMITIDOS = join(",", var.accesos_dominios)
+          PROXIES_CONFIABLES  = "1" # Cloud Run directo; con balanceador + Cloud Armor delante, "2"
         }
         content {
           name  = env.key
@@ -188,6 +195,7 @@ resource "google_cloud_run_v2_service" "accesos" {
       dynamic "env" {
         for_each = {
           CLAVE_SESIONES       = "accesos-clave-sesiones"
+          CLAVE_AUDITORIA      = "accesos-clave-auditoria"
           CLAVES_DATOS         = "accesos-claves-datos"
           BASE_DATOS           = "accesos-base-datos"
           GOOGLE_CLIENT_SECRET = "accesos-google-secret"

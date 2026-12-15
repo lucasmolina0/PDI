@@ -7,6 +7,9 @@ export interface Config {
   urlPublica: string; // ej. https://accesos.ejemplo.cl (se usa para Origin y redirect OAuth)
   baseDatos: string; // sqlite://archivo.db o postgres://...
   claveSesiones: Uint8Array; // 32 bytes: firma de cookies y derivación
+  claveAuditoria: Uint8Array; // 32 bytes: sella la cadena de auditoría (HMAC), sin ella no se puede rehacer
+  proxiesConfiables: number; // saltos de proxy delante del servicio (Cloud Run directo = 1)
+  ipsTorniquetes: string[]; // prefijos de IP desde donde pueden operar los torniquetes (vacío = cualquiera)
   claveDatos: Map<string, Uint8Array>; // id -> 32 bytes: cifrado de rostros y secretos TOTP
   claveDatosActiva: string;
   google: { clientId: string; clientSecret: string };
@@ -20,6 +23,7 @@ export interface Config {
     duracionMinMs: number;
   };
   retencionEventosDias: number;
+  repeticionMs: number; // tras pasar, la misma persona no se reprocesa en esa puerta durante este tiempo
 }
 
 function exigir(nombre: string, env: Record<string, string | undefined>): string {
@@ -69,6 +73,9 @@ export function cargarConfig(env: Record<string, string | undefined> = process.e
     urlPublica,
     baseDatos: exigir("BASE_DATOS", env),
     claveSesiones: clave32("CLAVE_SESIONES", exigir("CLAVE_SESIONES", env)),
+    claveAuditoria: clave32("CLAVE_AUDITORIA", exigir("CLAVE_AUDITORIA", env)),
+    proxiesConfiables: Math.max(1, num("PROXIES_CONFIABLES", 1)),
+    ipsTorniquetes: (env.IPS_TORNIQUETES ?? "").split(",").map((s) => s.trim()).filter(Boolean),
     claveDatos,
     claveDatosActiva: activa,
     google: { clientId: env.GOOGLE_CLIENT_ID ?? "", clientSecret: env.GOOGLE_CLIENT_SECRET ?? "" },
@@ -82,5 +89,6 @@ export function cargarConfig(env: Record<string, string | undefined> = process.e
       duracionMinMs: num("BIO_DURACION_MIN_MS", 1500),
     },
     retencionEventosDias: num("RETENCION_EVENTOS_DIAS", 730),
+    repeticionMs: num("REPETICION_MS", 60_000),
   };
 }
