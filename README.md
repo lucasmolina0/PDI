@@ -11,7 +11,7 @@ Esta prueba de concepto implementa en Google Cloud (región Santiago) el flujo d
 
 > **Versión 2 (diciembre 2026):** validaciones deterministas de documentos (MRZ OACI, RUN, nacionalidad, menores, vencimientos), motor de reglas que pone un piso a la prioridad de la IA, competencia PDI/SERMIG, plazos legales calculados por código, auditoría de accesos, push de Pub/Sub firmado (OIDC) con cola de fallidos, respaldos de Cloud SQL y 34 pruebas automáticas locales + 26 contra la nube.
 >
-> **Control de acceso (diciembre 2026):** servicio `accesos/` para los torniquetes de la oficina. El público entra con el QR de su cita y, si acepta, se verifica su rostro 1:1 contra la foto de su propio documento, sin guardar nada; los funcionarios acceden a áreas internas con reconocimiento facial automático. 62 pruebas automáticas. Además, `entorno = "prod"` agrega Cloud Armor, llaves propias (KMS), Cloud SQL solo con IP privada y estado de Terraform protegido.
+> **Control de acceso (diciembre 2026):** servicio `accesos/` para que los funcionarios entren a áreas internas con reconocimiento facial automático y QR de un solo uso (62 pruebas automáticas). El ingreso del público con el QR de su cita y verificación facial opcional 1:1 contra la foto de su propio documento (sin guardar nada) está diseñado y se muestra en la demostración del portal; llevarlo al servicio es el siguiente paso. Además, `entorno = "prod"` agrega Cloud Armor, llaves propias (KMS), Cloud SQL solo con IP privada y estado de Terraform protegido.
 
 ## 1. Qué se crea
 
