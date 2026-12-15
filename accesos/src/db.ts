@@ -6,9 +6,14 @@ import { SQL } from "bun";
 
 export type Db = InstanceType<typeof SQL>;
 
-export function conectar(url: string): Db {
+export function conectar(url: string, ca?: string): Db {
   if (url.startsWith("sqlite://")) return new SQL(url);
-  if (url.startsWith("postgres://") || url.startsWith("postgresql://")) return new SQL(url, { max: 10 });
+  if (url.startsWith("postgres://") || url.startsWith("postgresql://")) {
+    // PROD (IP privada por TCP): TLS verificado contra la CA de la instancia de Cloud SQL.
+    // Su certificado no lleva la IP, así que se verifica la cadena pero no el nombre.
+    if (ca) return new SQL(url, { max: 10, tls: { ca, checkServerIdentity: () => undefined } } as any);
+    return new SQL(url, { max: 10 });
+  }
   throw new Error("BASE_DATOS debe ser sqlite://... o postgres://...");
 }
 
