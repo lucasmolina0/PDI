@@ -1,12 +1,17 @@
 digraph G {
-  rankdir=LR; bgcolor="white"; pad=0.3; nodesep=0.35; ranksep=0.55;
+  rankdir=LR; bgcolor="white"; labelloc=b; fontname="Helvetica"; fontsize=11;
+  label="Datos en reposo, respaldos y secretos en Santiago · dos servicios separados (trámites y accesos) con bases, cuentas y claves propias\nVertex AI usa endpoint global (procesamiento de IA no garantizado en Chile) · Terraform crea todo"; pad=0.3; nodesep=0.35; ranksep=0.55;
   node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=11, color="#1f3a5f", fillcolor="#eef3fa", penwidth=1.2];
   edge [fontname="Helvetica", fontsize=9, color="#4a5a70", fontcolor="#33425a"];
   ciudadano [label="Ciudadano\n(navegador)", shape=oval, fillcolor="#fff4e0", color="#b07a1e"];
   detective [label="Detective PDI\n(navegador)", shape=oval, fillcolor="#fff4e0", color="#b07a1e"];
+  funcionario [label="Funcionario frente\nal torniquete", shape=oval, fillcolor="#fff4e0", color="#b07a1e"];
+  jefatura [label="Jefatura\n(Google, correos\nautorizados)", shape=oval, fillcolor="#fff4e0", color="#b07a1e"];
+  kiosko [label="Torniquete / kiosco\ncámara + face-api\nreto de vida (sin datos guardados)", fillcolor="#fde8e8", color="#a52a2a"];
+  telefono [label="Teléfono del funcionario\nQR dinámico TOTP\n(un solo uso)", fillcolor="#fde8e8", color="#a52a2a"];
   subgraph cluster_gcp {
-    label="Google Cloud · southamerica-west1 (Santiago): datos en reposo, respaldos y secretos\nVertex AI: endpoint global (procesamiento de IA no garantizado en Chile) · Terraform crea todo";
-    fontname="Helvetica-Bold"; fontsize=11; labelloc=b; style="rounded,dashed"; color="#1a73e8";
+    label="Google Cloud · Santiago (southamerica-west1)";
+    fontname="Helvetica-Bold"; fontsize=11; labelloc=t; style="rounded,dashed"; color="#1a73e8";
     run [label="Cloud Run\npdi-tramites\n(FastAPI: portal + API + bandeja)\nreglas: MRZ · RUN · plazos · auditoría", fillcolor="#dbe8fb"];
     gcs [label="Cloud Storage\nadjuntos\n(Nearline a 90 días)"];
     sql [label="Cloud SQL\nPostgreSQL 15\ntrámites y estados"];
@@ -16,6 +21,9 @@ digraph G {
     ar [label="Cloud Build +\nArtifact Registry\nimagen del contenedor"];
     vertex [label="Vertex AI\nGemini 3.8 Flash\nOCR + MRZ + propuesta", fillcolor="#e6f4ea", color="#188038"];
     dlq [label="Pub/Sub\ntramites-ingesta-fallidos\n(tras 5 intentos)"];
+    acc [label="Cloud Run\npdi-accesos\n(Bun: identificación por puerta,\nanti-passback, auditoría sellada)", fillcolor="#fbe3d6", color="#a52a2a"];
+    accdb [label="Cloud SQL (misma instancia)\nBD accesos: rostros cifrados\nAES-256-GCM, eventos"];
+    accsm [label="Secret Manager\nclaves propias de accesos\n(sesiones, datos, auditoría)"];
   }
   foundry [label="Microsoft Foundry\n(diseño PROD /\nalternativa configurable)", style="rounded,dashed,filled", fillcolor="#f3f3f3", color="#888888", fontcolor="#555555"];
   ciudadano -> run [label="1. formulario +\ndocumento"];
@@ -32,4 +40,11 @@ digraph G {
   sm -> run [style=dotted, arrowhead=none];
   ar -> run [style=dotted, label="imagen"];
   run -> foundry [style=dotted, color="#999999", label="opcional"];
+  funcionario -> kiosko [label="se acerca\n(~2 s)"];
+  telefono -> kiosko [label="QR (puertas\nsensibles)", style=dashed];
+  kiosko -> acc [label="desafío + muestras\n(token de dispositivo)"];
+  acc -> kiosko [label="abre / no abre"];
+  acc -> accdb [label="compara en servidor"];
+  accsm -> acc [style=dotted, arrowhead=none];
+  jefatura -> acc [label="/admin: personas,\npuertas, aforo"];
 }
