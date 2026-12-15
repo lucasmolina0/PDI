@@ -28,3 +28,12 @@ output "cloud_sql" {
 output "modo_ia" {
   value = local.usa_azure ? "Microsoft Foundry (${var.azure_openai_deployment})" : (var.vertex_model != "" ? "Gemini en Vertex AI (${var.vertex_model})" : "simulado")
 }
+
+output "cola_fallidos" {
+  description = "Trámites que no se pudieron procesar tras 5 intentos (revisar a diario)"
+  value       = google_pubsub_subscription.fallidos.name
+}
+
+output "entorno" {
+  value = var.entorno
+}

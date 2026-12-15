@@ -5,7 +5,9 @@ Grupo: Jorge Becerra, Cristian Vergara y Lucas Molina
 
 Esta prueba de concepto implementa en Google Cloud (región Santiago) el flujo diseñado en los laboratorios 1 y 2: el ciudadano envía su trámite con su documento, el sistema lo guarda, lo encola, lo clasifica con IA (**Gemini en Vertex AI**, con soporte configurable para **Microsoft Foundry**), y los detectives lo revisan en una bandeja ordenada por prioridad. Toda la infraestructura se crea con **Terraform**, sin pasos manuales en la consola.
 
-> **PoC en línea:** https://pdi-tramites-hrd75y4yja-tl.a.run.app · bandeja en `/bandeja` (usuario `detective`; la clave va en el documento de entrega).
+> **PoC en línea:** https://pdi-tramites-hrd75y4yja-tl.a.run.app · bandeja en `/bandeja` (usuario `detective`; la clave se obtiene con `terraform -chdir=terraform output -raw bandeja_clave` y **nunca** se escribe en documentos).
+
+> **Versión 2 (diciembre 2026):** validaciones deterministas de documentos (MRZ OACI, RUN, nacionalidad, menores, vencimientos), motor de reglas que pone un piso a la prioridad de la IA, competencia PDI/SERMIG, plazos legales calculados por código, auditoría de accesos, push de Pub/Sub firmado (OIDC) con cola de fallidos, respaldos de Cloud SQL y 34 pruebas automáticas locales + 26 contra la nube.
 
 ## 1. Qué se crea
 
@@ -18,17 +20,21 @@ Esta prueba de concepto implementa en Google Cloud (región Santiago) el flujo d
 | Base de datos | Cloud SQL PostgreSQL | Trámites, estados, código de seguimiento y resultado de la IA |
 | Credenciales | Secret Manager | Clave de la base de datos, de la bandeja y (si se usa) de Azure |
 | Identidad | Cuenta de servicio | Permisos mínimos para que Cloud Run use los demás servicios |
-| IA | Gemini en Vertex AI (`gemini-3.8-flash`) · alternativa: Microsoft Foundry | Lee el documento (OCR de imagen o PDF) y clasifica el trámite con prioridad |
+| IA | Gemini en Vertex AI (`gemini-3.8-flash`) · alternativa: Microsoft Foundry | Lee los documentos (anverso y reverso), transcribe la MRZ y propone categoría y prioridad |
+| Reglas | `documentos.py` + `reglas.py` (código, sin IA) | Verifica MRZ y RUN, detecta cédula chilena de persona extranjera, menores, vencimientos y plazos; la prioridad final nunca queda por debajo de lo que exigen las reglas |
+| Cola de fallidos | Pub/Sub `tramites-ingesta-fallidos` | Trámites que fallaron 5 veces: no se pierden, quedan 7 días para revisión |
+| Auditoría | Tabla `auditoria` en Cloud SQL | Quién vio, descargó o cambió cada expediente, con fecha e IP |
 
 ## 2. Recorrido de un trámite
 
 1. El ciudadano llena el formulario en la URL de Cloud Run y adjunta su documento.
 2. Cloud Run guarda el archivo en Cloud Storage, crea el trámite en Cloud SQL (estado **Recibido**) y lo publica en el tópico `tramites-ingesta`.
 3. Pub/Sub entrega el aviso a Cloud Run (`/pubsub/procesar`), con reintentos si algo falla.
-4. Cloud Run envía el texto y el documento al modelo de IA (Gemini en Vertex AI), que devuelve tipo de documento, texto OCR, categoría, prioridad y resumen.
-5. El trámite queda **Clasificado** en Cloud SQL y se publica en `tramites-prioridad-alta`, `-media` o `-baja`.
-6. El ciudadano ve el estado con su enlace de seguimiento (código aleatorio, sin datos personales).
-7. El detective entra a `/bandeja` (usuario y clave), ve los trámites ordenados por prioridad y cambia su estado a **En revisión** o **Resuelto**.
+4. Cloud Run envía el texto y los documentos a la IA (Gemini en Vertex AI), que devuelve los datos transcritos (incluida la MRZ), categoría, prioridad propuesta, confianza y resumen. Nombre y correo del ciudadano **no** se envían a la IA.
+5. El código verifica la MRZ (dígitos de control OACI), el RUN, la nacionalidad, la edad, los vencimientos y los plazos legales; las reglas pueden **subir** la prioridad de la IA, nunca bajarla, y marcan si el caso requiere revisión humana o es confidencial.
+6. El trámite queda **Clasificado** en Cloud SQL y se publica en `tramites-prioridad-alta`, `-media` o `-baja` (solo con identificadores, sin datos personales).
+7. El ciudadano ve el estado con su enlace de seguimiento (código aleatorio de 128 bits, sin datos personales).
+8. El detective entra a `/bandeja` (usuario y clave), ve los trámites ordenados por prioridad y cambia su estado a **En revisión** o **Resuelto**.
 
 **Simplificaciones de la prueba de concepto** (respecto del diseño de PROD del Lab 2):
 - El correo con Microsoft Graph se reemplaza por un formulario web, porque no tenemos acceso a la casilla de la PDI ni permisos de administrador de Microsoft 365. El resto del flujo es el mismo.
@@ -71,7 +77,7 @@ Esta prueba de concepto implementa en Google Cloud (región Santiago) el flujo d
    - Endpoint: en Foundry → tu proyecto → **Inicio** («Punto de conexión de Azure OpenAI»).
    - Implementación: el nombre del modelo desplegado (pestaña **Modelos e implementaciones**).
    - La clave queda en Secret Manager; `terraform.tfvars` no se sube a GitHub.
-6. Pruebas automáticas de punta a punta y de errores (18 verificaciones: flujo completo, Pub/Sub, 401, 404, 413, 422…):
+6. Pruebas automáticas de punta a punta y de errores (26 verificaciones: flujo completo, IA real y no simulada, detección de cédula chilena de persona extranjera, OIDC, CSRF, 401, 404, 413, 415, 422…):
    ```bash
    ./scripts/pruebas_e2e.sh
    ```
@@ -83,6 +89,37 @@ Esta prueba de concepto implementa en Google Cloud (región Santiago) el flujo d
 3. Entra a **/bandeja** con usuario `detective` y la clave que mostró el despliegue (`terraform -chdir=terraform output -raw bandeja_clave`).
 4. Abre el trámite: verás la prioridad, la categoría, el resumen y el texto leído por la IA y el motor usado (modelo y segundos que tardó). Cambia el estado a *En revisión* y vuelve al enlace de seguimiento para ver el cambio.
 5. En la consola de GCP puedes mostrar cada pieza: Cloud Run (registros), Cloud Storage (el adjunto), Pub/Sub (suscripciones `tramites-prioridad-*-bandeja`) y Cloud SQL.
+
+### Pruebas locales (sin nube)
+
+```bash
+pip install -r app/requirements.txt pytest httpx
+python3 -m pytest -q tests        # 34 pruebas: MRZ, RUN, reglas, plazos, bloqueo de casos, seguridad y flujo completo
+python3 scripts/generar_ejemplo.py  # documentos ficticios: notificación, reverso de cédula con MRZ y versión alterada
+```
+
+### Bloqueo de casos (un caso, una persona)
+
+- Abrir `/bandeja/{id}` bloquea el caso a tu nombre por 5 minutos (`LEASE_MIN`); la página lo renueva cada 30 s (`/latido`). Si otra persona intenta abrirlo recibe **423 En uso**; si cierras el navegador, el bloqueo vence solo.
+- `POST /bandeja/tomar-siguiente` asigna el siguiente caso disponible con `SELECT … FOR UPDATE SKIP LOCKED`: dos funcionarios nunca reciben el mismo.
+- Máximo `WIP_MAX` (4) casos «En revisión» por persona, para que nadie acapare la fila.
+- Cambiar estado o descargar documentos exige tener el caso abierto. La jefatura (`JEFATURA_USUARIOS`) puede liberar el bloqueo de otra persona; queda en `auditoria`.
+- En la PoC con usuario y clave se pueden crear varias cuentas con `BANDEJA_CUENTAS="rojas:clave1,diaz:clave2"`. En producción, cada detective entra con su cuenta institucional (IAP).
+
+### Plantillas HTML
+
+Las validaciones se muestran con el bloque `app/templates/_alertas.html`. Agregar en `detalle.html`, donde se quiera mostrar:
+
+```html
+{% include "_alertas.html" %}
+```
+
+Y en el formulario de `inicio.html`, un segundo campo para el reverso de la cédula (ahí está la MRZ con la nacionalidad):
+
+```html
+<label>Reverso de la cédula (opcional)
+  <input type="file" name="documento_reverso" accept="image/*,application/pdf"></label>
+```
 
 ## 6. Borrar todo al terminar
 
@@ -116,13 +153,16 @@ Todo se cobra a la cuenta de facturación con créditos educativos (USD 50). Val
 - **Construir la imagen en la nube:** con `docker build` en Cloud Shell la descarga de la imagen base demoraba más de 5 minutos y terminó en error; con Cloud Build tarda ~1 minuto.
 - **Proveedor de IA:** el recurso de Microsoft Foundry del curso fue dado de baja antes de la entrega. Como la IA estaba aislada en una función con un contrato JSON fijo, cambiar a Gemini en Vertex AI fue agregar un motor, sin tocar el resto. Además, Vertex no necesita claves: Cloud Run usa su cuenta de servicio.
 - **Diseño a prueba de fallas:** si la IA no responde, el trámite no se pierde (se clasifica con reglas y queda marcado), y Pub/Sub reintenta la entrega si Cloud Run falla.
-- **Seguridad mínima viable:** secretos en Secret Manager, bucket sin acceso público, Cloud SQL sin IP autorizadas, token en el push de Pub/Sub y bandeja con autenticación (probado: 401 y 403).
+- **Seguridad mínima viable:** secretos en Secret Manager, bucket sin acceso público, Cloud SQL sin redes autorizadas, push de Pub/Sub firmado con OIDC y bandeja con autenticación (probado: 401 y 403).
+- **La IA propone, el código verifica:** la MRZ tiene dígitos de control; si la IA la transcribe mal o el documento fue alterado, el código lo detecta. Las fechas y plazos se calculan con código, no se le preguntan al modelo.
 
 ## 10. Estructura del repositorio
 
 ```
-app/          Código de la aplicación (FastAPI) y su Dockerfile
-terraform/    Infraestructura como código (main.tf, variables.tf, outputs.tf)
+app/          Aplicación: main.py (web), ia.py (motores de IA), documentos.py (MRZ, RUN), reglas.py (prioridad y plazos)
+accesos/      Control de acceso físico: torniquetes con reconocimiento facial automático + QR (Bun/TypeScript, ver accesos/README.md)
+tests/        Pruebas locales con pytest (34)
+terraform/    Infraestructura como código (main.tf, variables.tf, outputs.tf, accesos.tf)
 scripts/      desplegar.sh · configurar_ia.sh · pruebas_e2e.sh · prueba.sh · destruir.sh · generar_ejemplo.py
 ejemplos/     documento_ejemplo.png (documento ficticio para probar el OCR)
 docs/         diagrama_final.png / .svg / .dot

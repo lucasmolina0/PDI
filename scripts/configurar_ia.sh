@@ -15,7 +15,7 @@ API=2024-10-21
 
 echo "Probando el modelo $DEPLOY en $ENDPOINT ..."
 RESP=$(curl -s --max-time 90 -w '\n%{http_code}' "$ENDPOINT/openai/deployments/$DEPLOY/chat/completions?api-version=$API" \
-  -H "api-key: $CLAVE" -H 'Content-Type: application/json' \
+  -H @<(printf 'api-key: %s\n' "$CLAVE") -H 'Content-Type: application/json' \
   -d '{"messages":[{"role":"user","content":"Responde solo: OK"}]}') || RESP=$'sin conexión (¿el endpoint existe?)\n000'
 CODIGO=$(tail -1 <<< "$RESP")
 if [[ $CODIGO != 200 ]]; then

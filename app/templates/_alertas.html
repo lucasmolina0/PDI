@@ -1,0 +1,47 @@
+{# Bloque de validaciones automáticas. Incluir en detalle.html con:  {% include "_alertas.html" %} #}
+<section class="alertas" aria-label="Validaciones automáticas">
+  <h3>Validaciones automáticas</h3>
+  <p>
+    <strong>Prioridad final:</strong> {{ t.prioridad or "—" }}
+    {% if t.prioridad_ia and t.prioridad_ia != t.prioridad %}(la IA propuso {{ t.prioridad_ia }}){% endif %}
+    · <strong>Competencia:</strong> {{ t.competencia or "—" }}
+    {% if t.vencimiento_plazo %}· <strong>Vence plazo:</strong> {{ t.vencimiento_plazo }}{% endif %}
+    {% if t.confianza_ia is not none %}· <strong>Confianza IA:</strong> {{ "%.0f"|format(t.confianza_ia * 100) }}%{% endif %}
+  </p>
+  {% if t.requiere_revision %}<p class="aviso"><strong>Requiere revisión humana antes de actuar.</strong></p>{% endif %}
+  {% if t.confidencial %}<p class="aviso"><strong>Caso confidencial</strong> (menor, víctima o persona protegida): no compartir fuera de la unidad.</p>{% endif %}
+  {% set titular = t.titular %}
+  {% if titular %}
+  <dl class="titular">
+    {% for k in ["nacionalidad", "pais_emisor", "run", "numero_documento", "fecha_nacimiento", "edad", "fecha_vencimiento"] %}
+      {% if titular.get(k) is not none %}<dt>{{ k|replace("_", " ")|capitalize }}</dt><dd>{{ titular.get(k) }}</dd>{% endif %}
+    {% endfor %}
+  </dl>
+  {% endif %}
+  <ul>
+    {% for h in t.hallazgos_lista %}
+      <li class="sev-{{ h.severidad }}"><strong>[{{ h.severidad|upper }}] {{ h.codigo }}</strong>: {{ h.mensaje }}</li>
+    {% else %}
+      <li>Sin alertas.</li>
+    {% endfor %}
+  </ul>
+  {% if t.motivo_prioridad %}<p><small>Motivo de la prioridad: {{ t.motivo_prioridad }}</small></p>{% endif %}
+  {% if t.adjunto_reverso %}<p><a href="/bandeja/{{ t.id }}/documento?cara=reverso">Descargar reverso</a></p>{% endif %}
+</section>
+<style>
+  .alertas{border:1px solid #c9d3e0;border-radius:8px;padding:12px 16px;margin:16px 0}
+  .alertas .aviso{background:#fff4e0;padding:6px 10px;border-radius:6px}
+  .alertas .sev-critica{color:#a50e0e}.alertas .sev-alta{color:#b3261e}.alertas .sev-media{color:#7a5b00}
+  .alertas dl.titular{display:grid;grid-template-columns:max-content 1fr;gap:2px 12px}
+  .alertas dt{font-weight:600}
+</style>
+<p><small>Este caso está abierto a tu nombre: nadie más puede abrirlo mientras lo trabajas.
+  <form method="post" action="/bandeja/{{ t.id }}/liberar" style="display:inline"><button>Cerrar y liberar</button></form></small></p>
+<script>
+  /* Mantiene el bloqueo mientras la página está abierta; si se cierra el navegador, vence solo. */
+  setInterval(function () {
+    fetch("/bandeja/{{ t.id }}/latido", {method: "POST", credentials: "same-origin"}).then(function (r) {
+      if (r.status === 409) { alert("Ya no tienes este caso abierto (venció el bloqueo o la jefatura lo liberó)."); location.href = "/bandeja"; }
+    });
+  }, 30000);
+</script>

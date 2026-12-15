@@ -11,8 +11,12 @@ export PATH="$HOME/bin:$PATH"
 if ! terraform version >/dev/null 2>&1; then
   echo "Instalando Terraform 1.9.8 en ~/bin ..."
   mkdir -p "$HOME/bin"
-  curl -sSLo /tmp/tf.zip https://releases.hashicorp.com/terraform/1.9.8/terraform_1.9.8_linux_amd64.zip
-  unzip -o -q /tmp/tf.zip -d "$HOME/bin" && rm /tmp/tf.zip
+  BASE=https://releases.hashicorp.com/terraform/1.9.8
+  curl -sSLo /tmp/terraform_1.9.8_linux_amd64.zip "$BASE/terraform_1.9.8_linux_amd64.zip"
+  curl -sSLo /tmp/tf_SHA256SUMS "$BASE/terraform_1.9.8_SHA256SUMS"
+  # Verifica la integridad del binario antes de ejecutarlo
+  (cd /tmp && grep " terraform_1.9.8_linux_amd64.zip$" tf_SHA256SUMS | sha256sum -c -) || { echo "Checksum de Terraform inválido" >&2; exit 1; }
+  unzip -o -q /tmp/terraform_1.9.8_linux_amd64.zip -d "$HOME/bin" && rm /tmp/terraform_1.9.8_linux_amd64.zip /tmp/tf_SHA256SUMS
 fi
 PROYECTO=$(grep -E '^project_id' terraform.tfvars | cut -d'"' -f2)
 gcloud config set project "$PROYECTO"
@@ -25,5 +29,7 @@ echo "================ LISTO ================"
 echo "App (ciudadano):  $(terraform output -raw url_app)"
 echo "Bandeja:          $(terraform output -raw url_bandeja)"
 echo "Usuario bandeja:  detective"
-echo "Clave bandeja:    $(terraform output -raw bandeja_clave)"
+echo "Clave bandeja:    terraform -chdir=terraform output -raw bandeja_clave   (no la pegues en documentos ni chats)"
 echo "Modo IA:          $(terraform output -raw modo_ia)"
+echo "Entorno:          $(terraform output -raw entorno)"
+echo "Cola de fallidos: $(terraform output -raw cola_fallidos)"

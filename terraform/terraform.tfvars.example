@@ -2,11 +2,29 @@
 # terraform.tfvars NO se sube a GitHub (está en .gitignore).
 project_id = "TU-PROYECTO-GCP"
 
+# poc = barato y desechable · prod = alta disponibilidad, respaldos largos, protección contra borrado
+entorno = "poc"
+
 # IA por defecto: Gemini en Vertex AI (se cobra a los créditos del proyecto, sin claves).
 # vertex_model = "gemini-3.8-flash"
+
+# Feriados para contar días hábiles (verificar contra el calendario oficial antes de usar)
+# feriados = ["2026-12-25", "2027-01-01"]
+
+# Alerta de gasto (opcional): ID de la cuenta de facturación, p. ej. "012345-6789AB-CDEF01"
+# billing_account         = ""
+# presupuesto_mensual_usd = 50
 
 # Opcional: usar Microsoft Foundry (Azure OpenAI) en vez de Gemini.
 # Mejor usa ./scripts/configurar_ia.sh, que prueba la clave antes de guardarla.
 # azure_openai_endpoint   = "https://TU-RECURSO.openai.azure.com"
 # azure_openai_deployment = "gpt-4o-mini"
 # azure_openai_key        = ""
+
+# --- Control de acceso físico (servicio pdi-accesos) ---
+# accesos_habilitado        = true
+# accesos_google_client_id  = "xxxx.apps.googleusercontent.com"
+# accesos_correos_admin     = ["jefatura@ejemplo.cl"]
+# accesos_correos_auditor   = ["auditoria@ejemplo.cl"]
+# accesos_dominios          = []   # ej. ["institucion.cl"] si usan Google Workspace
+# El client secret NO va aquí: páselo con  TF_VAR_accesos_google_client_secret=... terraform apply

@@ -45,3 +45,53 @@ variable "vertex_location" {
   type        = string
   default     = "global"
 }
+
+variable "entorno" {
+  description = "poc (barato, desechable) o prod (alta disponibilidad, protección contra borrado, auditoría de datos)"
+  type        = string
+  default     = "poc"
+  validation {
+    condition     = contains(["poc", "prod"], var.entorno)
+    error_message = "entorno debe ser \"poc\" o \"prod\"."
+  }
+}
+
+variable "db_tier_prod" {
+  description = "Tamaño de Cloud SQL en PROD (2 vCPU / 7,5 GB por defecto; ajustar tras pruebas de carga)"
+  type        = string
+  default     = "db-custom-2-7680"
+}
+
+variable "auth_modo" {
+  description = "Acceso a la bandeja: basic (usuario y clave compartidos, solo PoC) o iap (cuentas institucionales individuales)"
+  type        = string
+  default     = "basic"
+  validation {
+    condition     = contains(["basic", "iap"], var.auth_modo)
+    error_message = "auth_modo debe ser \"basic\" o \"iap\"."
+  }
+}
+
+variable "iap_audience" {
+  description = "Audiencia del JWT de Identity-Aware Proxy (solo con auth_modo = iap)"
+  type        = string
+  default     = ""
+}
+
+variable "feriados" {
+  description = "Feriados (AAAA-MM-DD) para contar días hábiles. Cargar el calendario oficial vigente."
+  type        = list(string)
+  default     = []
+}
+
+variable "billing_account" {
+  description = "ID de la cuenta de facturación para crear la alerta de presupuesto (vacío = no se crea)"
+  type        = string
+  default     = ""
+}
+
+variable "presupuesto_mensual_usd" {
+  description = "Monto mensual que dispara avisos al 50 %, 90 % y 100 %"
+  type        = number
+  default     = 50
+}

@@ -17,9 +17,15 @@ code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
 echo "== 1. Salud"
 curl -s "$URL/salud"; echo
 check "GET /salud responde 200" "$(code "$URL/salud")" 200
+SALUD=$(curl -s "$URL/salud")
+# Si Vertex no respondiera, la app caería al «modo simulado» y las demás pruebas igual pasarían: se verifica aparte.
+check "la IA configurada no es el modo simulado" "$(grep -q '"ia":"simulado"' <<< "$SALUD" && echo simulado || echo real)" real
+check "push de Pub/Sub autenticado con OIDC" "$(grep -q '"push_oidc":true' <<< "$SALUD" && echo si)" si
 
 echo "== 2. Ciudadano envía un trámite con documento adjunto"
 DOC="$RAIZ/ejemplos/documento_ejemplo.png"   # documento ficticio para probar el OCR
+REV="$RAIZ/ejemplos/cedula_reverso.png"      # reverso ficticio: cédula chilena de persona peruana, con MRZ
+[[ -f $REV ]] || (cd "$RAIZ" && python3 scripts/generar_ejemplo.py >/dev/null)
 if [[ -f $DOC ]]; then cp "$DOC" "$TMP/cedula.png"; else
 python3 - "$TMP/cedula.png" <<'EOF'
 import base64, sys
@@ -31,7 +37,7 @@ curl -s -X POST "$URL/tramites" \
   -F nombre="Ana Pérez" -F correo="ana@example.com" \
   -F asunto="Orden de expulsión con plazo que vence mañana" \
   -F mensaje="Recibí una orden de expulsión y el plazo para presentar descargos vence mañana. Adjunto mi cédula." \
-  -F "documento=@$TMP/cedula.png;type=image/png" > "$TMP/recibido.html"
+  -F "documento=@$TMP/cedula.png;type=image/png" -F "documento_reverso=@$REV;type=image/png" > "$TMP/recibido.html"
 NUMERO=$(grep -oE 'PDI-[0-9]{4}-[0-9]+' "$TMP/recibido.html" | head -1)
 CODIGO=$(grep -oE 'seguimiento\?codigo=[A-Za-z0-9_-]+' "$TMP/recibido.html" | head -1 | cut -d= -f2)
 echo "  Número: $NUMERO   Código: $CODIGO"
@@ -56,6 +62,10 @@ check "detalle del trámite → 200" "$(code -u "detective:$CLAVE" "$URL/bandeja
 echo "  --- Resultado de la IA ---"
 curl -s -u "detective:$CLAVE" "$URL/bandeja/$ID" | python3 -c 'import sys,re,html; t=re.sub(r"<[^>]+>"," ",sys.stdin.read()); t=html.unescape(re.sub(r"\s+"," ",t)); i=max(t.find("Resumen IA"),0); print("  "+t[i:i+900])'
 
+DETALLE=$(curl -s -u "detective:$CLAVE" "$URL/bandeja/$ID")
+check "la IA real clasificó (no el respaldo)" "$(grep -q 'simulado' <<< "$DETALLE" && echo simulado || echo real)" real
+check "detecta cédula chilena de persona extranjera (MRZ)" "$(grep -c 'CEDULA_CHILENA_TITULAR_EXTRANJERO' <<< "$DETALLE" | sed 's/^[1-9][0-9]*$/si/')" si
+check "reverso descargable → 200" "$(code -u "detective:$CLAVE" "$URL/bandeja/$ID/documento?cara=reverso")" 200
 check "documento adjunto descargable → 200" "$(code -u "detective:$CLAVE" "$URL/bandeja/$ID/documento")" 200
 check "cambiar estado a 'En revisión' → 303" "$(code -u "detective:$CLAVE" -X POST --data-urlencode "estado=En revisión" "$URL/bandeja/$ID/estado")" 303
 check "seguimiento refleja 'En revisión'" "$(curl -s "$URL/seguimiento?codigo=$CODIGO" | grep -c 'En revisión' | sed 's/^[1-9][0-9]*$/si/')" si
@@ -67,7 +77,11 @@ check "seguimiento con código falso → 404" "$(code "$URL/seguimiento?codigo=c
 check "formulario incompleto → 422" "$(code -X POST -F nombre=X "$URL/tramites")" 422
 head -c 9000000 /dev/urandom > "$TMP/grande.pdf"
 check "adjunto de 9 MB → 413" "$(code -X POST -F nombre=X -F correo=x@x.cl -F asunto=a -F mensaje=m -F "documento=@$TMP/grande.pdf;type=application/pdf" "$URL/tramites")" 413
-check "push de Pub/Sub sin token → 403" "$(code -X POST -H 'Content-Type: application/json' -d '{}' "$URL/pubsub/procesar")" 403
+printf '<html><script>alert(1)</script></html>' > "$TMP/falso.png"
+check "archivo que no es imagen ni PDF → 415" "$(code -X POST -F nombre=X -F correo=x@x.cl -F asunto=a -F mensaje=m -F "documento=@$TMP/falso.png;type=image/png" "$URL/tramites")" 415
+check "POST desde otro sitio (CSRF) → 403" "$(code -u "detective:$CLAVE" -H 'Origin: https://sitio-malicioso.example' -X POST --data-urlencode "estado=Resuelto" "$URL/bandeja/$ID/estado")" 403
+check "seguimiento no se guarda en caché" "$(curl -s -D - -o /dev/null "$URL/seguimiento?codigo=$CODIGO" | grep -ci '^cache-control: no-store' | sed 's/^[1-9]$/si/')" si
+check "push de Pub/Sub sin firma OIDC → 403" "$(code -X POST -H 'Content-Type: application/json' -d '{}' "$URL/pubsub/procesar")" 403
 
 echo "== 6. Mensaje en el tópico de prioridad (cola del detective)"
 for p in alta media baja; do

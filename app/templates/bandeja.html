@@ -1,5 +1,7 @@
 {% extends "base.html" %}{% block cuerpo %}
-<div class="caja"><h2>Bandeja de detectives</h2><p class="suave">Ordenada por prioridad asignada por la IA. Sesión: {{ usuario }}</p>
+<div class="caja"><h2>Bandeja de detectives</h2><p class="suave">Ordenada por prioridad final (IA + reglas) y antigüedad. Sesión: {{ usuario }}</p>
+<form method="post" action="/bandeja/tomar-siguiente"><button>Tomar el siguiente caso disponible</button></form>
+<p class="suave">Cada caso lo trabaja un solo detective a la vez. Si abre uno que otro detective tiene abierto, el sistema le ofrece el siguiente libre.</p>
 <table><tr><th>N.º</th><th>Prioridad</th><th>Asunto</th><th>Categoría</th><th>Estado</th><th>Recibido</th></tr>
 {% for t in filas %}<tr><td><a href="/bandeja/{{ t.id }}">{{ t.numero }}</a></td>
 <td>{% if t.prioridad %}<span class="p {{ t.prioridad }}">{{ t.prioridad }}</span>{% else %}<span class="suave">en cola</span>{% endif %}</td>
