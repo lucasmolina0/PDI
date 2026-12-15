@@ -5,9 +5,13 @@ Grupo: Jorge Becerra, Cristian Vergara y Lucas Molina
 
 Esta prueba de concepto implementa en Google Cloud (región Santiago) el flujo diseñado en los laboratorios 1 y 2: el ciudadano envía su trámite con su documento, el sistema lo guarda, lo encola, lo clasifica con IA (**Gemini en Vertex AI**, con soporte configurable para **Microsoft Foundry**), y los detectives lo revisan en una bandeja ordenada por prioridad. Toda la infraestructura se crea con **Terraform**, sin pasos manuales en la consola.
 
-> **PoC en línea:** https://pdi-tramites-hrd75y4yja-tl.a.run.app · bandeja en `/bandeja` (usuario `detective`; la clave se obtiene con `terraform -chdir=terraform output -raw bandeja_clave` y **nunca** se escribe en documentos).
+> **Demostración sin desplegar:** abra `portal/Portal_Migraciones.html` en el navegador. Muestra el portal ciudadano, la bandeja de detectives, la supervisión y el control de acceso con reconocimiento facial, con datos ficticios y la misma lógica del sistema.
+>
+> **Desplegar la PoC en su propio proyecto:** siga la sección 4. La URL la entrega `terraform output url_app` (la PoC anterior fue dada de baja). Bandeja en `/bandeja` con usuario `detective`; la clave se obtiene con `terraform -chdir=terraform output -raw bandeja_clave` y **nunca** se escribe en documentos.
 
 > **Versión 2 (diciembre 2026):** validaciones deterministas de documentos (MRZ OACI, RUN, nacionalidad, menores, vencimientos), motor de reglas que pone un piso a la prioridad de la IA, competencia PDI/SERMIG, plazos legales calculados por código, auditoría de accesos, push de Pub/Sub firmado (OIDC) con cola de fallidos, respaldos de Cloud SQL y 34 pruebas automáticas locales + 26 contra la nube.
+>
+> **Control de acceso (diciembre 2026):** servicio `accesos/` para los torniquetes de la oficina. El público entra con el QR de su cita y, si acepta, se verifica su rostro 1:1 contra la foto de su propio documento, sin guardar nada; los funcionarios acceden a áreas internas con reconocimiento facial automático. 62 pruebas automáticas. Además, `entorno = "prod"` agrega Cloud Armor, llaves propias (KMS), Cloud SQL solo con IP privada y estado de Terraform protegido.
 
 ## 1. Qué se crea
 
@@ -119,18 +123,7 @@ python3 scripts/generar_ejemplo.py  # documentos ficticios: notificación, rever
 
 ### Plantillas HTML
 
-Las validaciones se muestran con el bloque `app/templates/_alertas.html`. Agregar en `detalle.html`, donde se quiera mostrar:
-
-```html
-{% include "_alertas.html" %}
-```
-
-Y en el formulario de `inicio.html`, un segundo campo para el reverso de la cédula (ahí está la MRZ con la nacionalidad):
-
-```html
-<label>Reverso de la cédula (opcional)
-  <input type="file" name="documento_reverso" accept="image/*,application/pdf"></label>
-```
+Las plantillas de `app/templates/` ya incluyen el campo del reverso de la cédula (`inicio.html`), el bloque de validaciones y de bloqueo del caso (`_alertas.html`, incluido en `detalle.html`) y el botón «Tomar el siguiente caso disponible» (`bandeja.html`).
 
 ## 6. Borrar todo al terminar
 
@@ -171,12 +164,13 @@ Todo se cobra a la cuenta de facturación con créditos educativos (USD 50). Val
 
 ```
 app/          Aplicación: main.py (web), ia.py (motores de IA), documentos.py (MRZ, RUN), reglas.py (prioridad y plazos)
-accesos/      Control de acceso físico: torniquetes con reconocimiento facial automático + QR (Bun/TypeScript, ver accesos/README.md)
+accesos/      Control de acceso físico: torniquetes con reconocimiento facial + QR (Bun/TypeScript, 62 pruebas; ver accesos/README.md)
+portal/       Portal_Migraciones.html: demostración completa en un solo archivo (se abre en el navegador)
 tests/        Pruebas locales con pytest (34)
-terraform/    Infraestructura como código (main.tf, variables.tf, outputs.tf, accesos.tf)
-scripts/      desplegar.sh · configurar_ia.sh · pruebas_e2e.sh · prueba.sh · destruir.sh · generar_ejemplo.py
+terraform/    Infraestructura como código (main.tf, variables.tf, outputs.tf, accesos.tf, produccion.tf)
+scripts/      desplegar.sh · configurar_ia.sh · pruebas_e2e.sh · prueba.sh · destruir.sh · estado_remoto.sh · generar_ejemplo.py
 ejemplos/     documento_ejemplo.png (documento ficticio para probar el OCR)
-docs/         diagrama_final.png / .svg / .dot
+docs/         diagrama_final.png / .svg / .dot · presupuesto.py (modelo de costos)
 ```
 
 Para correr la app en un computador sin nube: `cd app && pip install -r requirements.txt && uvicorn main:app --reload` (usa SQLite, una carpeta local y clasificación simulada).
